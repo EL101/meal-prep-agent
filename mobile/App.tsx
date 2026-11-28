@@ -2,6 +2,8 @@
 import { DMSans_400Regular } from '@expo-google-fonts/dm-sans/400Regular';
 import { DMSans_600SemiBold } from '@expo-google-fonts/dm-sans/600SemiBold';
 import { DMSans_700Bold } from '@expo-google-fonts/dm-sans/700Bold';
+import { DefaultTheme, NavigationContainer, type Theme } from '@react-navigation/native';
+import { createNativeStackNavigator, type NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -19,10 +21,19 @@ import {
 import { useSession } from './src/auth/useSession';
 import { ApiError, getMe, type Me } from './src/lib/api';
 import { config } from './src/lib/config';
+import PlanFlowNavigator from './src/navigation/PlanFlowNavigator';
+import type { RootStackParamList } from './src/navigation/types';
 import EmailSignInScreen from './src/screens/EmailSignInScreen';
 import HomeScreen from './src/screens/HomeScreen';
 import SignInScreen from './src/screens/SignInScreen';
 import { colors } from './src/theme';
+
+const Stack = createNativeStackNavigator<RootStackParamList>();
+
+const navigationTheme: Theme = {
+  ...DefaultTheme,
+  colors: { ...DefaultTheme.colors, background: colors.cream, primary: colors.tomato, text: colors.ink },
+};
 
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({
@@ -39,16 +50,35 @@ export default function App() {
     return <View style={{ flex: 1, backgroundColor: colors.cream }} />;
   }
 
+  const userId = session?.user.id;
+
   return (
     <SafeAreaProvider>
-      {session ? <SignedIn userId={session.user.id} /> : <SignedOut />}
+      <NavigationContainer theme={navigationTheme}>
+        <Stack.Navigator screenOptions={{ headerShown: false }}>
+          {userId ? (
+            <>
+              <Stack.Screen name="Home">{(props) => <SignedInHome {...props} userId={userId} />}</Stack.Screen>
+              <Stack.Screen name="PlanFlow" component={PlanFlowNavigator} />
+            </>
+          ) : (
+            <>
+              <Stack.Screen name="SignIn" component={SignInRoute} />
+              <Stack.Screen name="EmailSignIn" component={EmailSignInRoute} />
+            </>
+          )}
+        </Stack.Navigator>
+      </NavigationContainer>
       <StatusBar style="dark" />
     </SafeAreaProvider>
   );
 }
 
-function SignedOut() {
-  const [screen, setScreen] = useState<'start' | 'email'>('start');
+function EmailSignInRoute({ navigation }: NativeStackScreenProps<RootStackParamList, 'EmailSignIn'>) {
+  return <EmailSignInScreen onBack={() => navigation.goBack()} />;
+}
+
+function SignInRoute({ navigation }: NativeStackScreenProps<RootStackParamList, 'SignIn'>) {
   const [appleSupported, setAppleSupported] = useState(false);
   const [busy, setBusy] = useState<'apple' | 'google' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,16 +100,13 @@ function SignedOut() {
     }
   }
 
-  if (screen === 'email') {
-    return <EmailSignInScreen onBack={() => setScreen('start')} />;
-  }
   return (
     <SignInScreen
       onApple={appleSupported ? () => run('apple', signInWithApple) : undefined}
       onGoogle={isGoogleSignInConfigured ? () => run('google', signInWithGoogle) : undefined}
       onEmail={() => {
         setError(null);
-        setScreen('email');
+        navigation.navigate('EmailSignIn');
       }}
       busy={busy}
       error={error}
@@ -87,7 +114,9 @@ function SignedOut() {
   );
 }
 
-function SignedIn({ userId }: { userId: string }) {
+type SignedInHomeProps = NativeStackScreenProps<RootStackParamList, 'Home'> & { userId: string };
+
+function SignedInHome({ navigation, userId }: SignedInHomeProps) {
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Only the latest request may update the screen, so a slow /me for a previous account (or an
@@ -125,6 +154,7 @@ function SignedIn({ userId }: { userId: string }) {
       me={me}
       error={error}
       onRetry={load}
+      onPlan={() => navigation.navigate('PlanFlow')}
       onSignOut={() => {
         signOut().catch(() => {});
       }}

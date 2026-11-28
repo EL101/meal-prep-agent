@@ -11,6 +11,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The parsed JSON error body, when there was one. */
+    readonly body?: unknown,
   ) {
     super(message);
   }
@@ -27,17 +29,25 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${token}`);
   headers.set('Accept', 'application/json');
+  if (init.body !== undefined && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
 
   const response = await fetch(`${config.apiUrl}${path}`, { ...init, headers });
   if (!response.ok) {
     let detail = response.statusText;
+    let body: unknown;
     try {
-      const body = await response.json();
-      if (typeof body?.detail === 'string') detail = body.detail;
+      body = await response.json();
+      const d = (body as { detail?: unknown } | null)?.detail;
+      if (typeof d === 'string') detail = d;
+      else if (typeof (d as { message?: unknown } | null)?.message === 'string') {
+        detail = (d as { message: string }).message;
+      }
     } catch {
       // Not JSON; keep the status text.
     }
-    throw new ApiError(response.status, detail || `Request failed (${response.status})`);
+    throw new ApiError(response.status, detail || `Request failed (${response.status})`, body);
   }
   if (response.status === 204) {
     return undefined as T;
