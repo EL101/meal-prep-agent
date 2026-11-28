@@ -1,0 +1,82 @@
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query, status
+
+from app.api.deps import CurrentUserDep, SessionDep, SettingsDep
+from app.schemas.plan import (
+    MealLockUpdate,
+    PlanDefaults,
+    PlannedMealRead,
+    PlanRead,
+    PlanRequest,
+    QuotaRead,
+    TimeZone,
+)
+from app.services import plan as plan_service
+
+router = APIRouter(prefix="/plans", tags=["plans"])
+
+TzQuery = Annotated[TimeZone, Query(description="The user's IANA time zone, e.g. America/New_York")]
+
+_NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "Plan not found")
+
+
+@router.post("", response_model=PlanRead, status_code=status.HTTP_202_ACCEPTED)
+async def create_plan(
+    body: PlanRequest, user: CurrentUserDep, session: SessionDep, settings: SettingsDep
+) -> PlanRead:
+    try:
+        plan = await plan_service.request_plan(session, user, settings, body)
+    except plan_service.QuotaExceededError as e:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            {"message": "You've used this week's plan.", "resets_at": e.resets_at.isoformat()},
+        ) from None
+    return PlanRead.model_validate(plan)
+
+
+@router.get("/quota", response_model=QuotaRead)
+async def read_quota(
+    tz: TzQuery, user: CurrentUserDep, session: SessionDep, settings: SettingsDep
+) -> QuotaRead:
+    quota = await plan_service.get_quota(session, user, settings, tz)
+    return QuotaRead(
+        used=quota.used, limit=quota.limit, remaining=quota.remaining, resets_at=quota.resets_at
+    )
+
+
+@router.get("/defaults", response_model=PlanDefaults)
+async def read_defaults(user: CurrentUserDep, session: SessionDep) -> PlanDefaults:
+    return PlanDefaults(inputs=await plan_service.plan_defaults(session, user))
+
+
+@router.get("/current", response_model=PlanRead)
+async def read_current_plan(user: CurrentUserDep, session: SessionDep) -> PlanRead:
+    try:
+        return PlanRead.model_validate(await plan_service.current_plan(session, user))
+    except plan_service.PlanNotFoundError:
+        raise _NOT_FOUND from None
+
+
+@router.get("/{plan_id}", response_model=PlanRead)
+async def read_plan(plan_id: uuid.UUID, user: CurrentUserDep, session: SessionDep) -> PlanRead:
+    try:
+        return PlanRead.model_validate(await plan_service.get_plan(session, user, plan_id))
+    except plan_service.PlanNotFoundError:
+        raise _NOT_FOUND from None
+
+
+@router.patch("/{plan_id}/meals/{meal_id}", response_model=PlannedMealRead)
+async def update_meal(
+    plan_id: uuid.UUID,
+    meal_id: uuid.UUID,
+    body: MealLockUpdate,
+    user: CurrentUserDep,
+    session: SessionDep,
+) -> PlannedMealRead:
+    try:
+        meal = await plan_service.set_meal_locked(session, user, plan_id, meal_id, body.locked)
+    except plan_service.PlanNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Meal not found") from None
+    return PlannedMealRead.model_validate(meal)

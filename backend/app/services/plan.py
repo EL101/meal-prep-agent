@@ -1,0 +1,146 @@
+"""Meal plan rules: the weekly quota, creating a plan, and reading plans back."""
+
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import Settings
+from app.models.meal_plan import MealPlan, PlanStatus
+from app.models.planned_meal import PlannedMeal
+from app.models.user import User
+from app.repositories.meal_plan import MealPlanRepository, PlannedMealRepository
+from app.repositories.user import UserRepository
+from app.schemas.plan import PlanInputs, PlanRequest
+from app.services.planning_rules import local_today, week_start_on_or_after
+from app.services.stub_plan import build_stub_plan
+
+
+class PlanNotFoundError(Exception):
+    pass
+
+
+class QuotaExceededError(Exception):
+    def __init__(self, resets_at: datetime) -> None:
+        super().__init__(f"Weekly plan limit reached; resets at {resets_at.isoformat()}")
+        self.resets_at = resets_at
+
+
+@dataclass(frozen=True)
+class Quota:
+    used: int
+    limit: int | None  # None means no limit
+    resets_at: datetime
+
+    @property
+    def remaining(self) -> int | None:
+        return None if self.limit is None else max(0, self.limit - self.used)
+
+    @property
+    def exhausted(self) -> bool:
+        return self.remaining == 0
+
+
+def target_week(tz: str, now: datetime) -> date:
+    """The week a new plan is for: the one starting next Sunday, or today on a Sunday."""
+    return week_start_on_or_after(local_today(tz, now))
+
+
+async def get_quota(
+    session: AsyncSession, user: User, settings: Settings, tz: str, now: datetime | None = None
+) -> Quota:
+    """Plans for the week a new plan would be for, failed ones not counted.
+
+    A plan for a week can be made from the Monday before through that Sunday, so the quota
+    resets at midnight on Monday, when the next week becomes the one to plan.
+    """
+    now = now or datetime.now(UTC)
+    week_start = target_week(tz, now)
+    used = await MealPlanRepository(session).count_for_week(user.id, week_start)
+    unlimited = user.id in settings.unlimited_plan_user_ids
+    monday = week_start + timedelta(days=1)
+    return Quota(
+        used=used,
+        limit=None if unlimited else settings.plans_per_week,
+        resets_at=datetime(monday.year, monday.month, monday.day, tzinfo=ZoneInfo(tz)),
+    )
+
+
+async def request_plan(
+    session: AsyncSession,
+    user: User,
+    settings: Settings,
+    request: PlanRequest,
+    now: datetime | None = None,
+) -> MealPlan:
+    """Check the quota, then make the plan for the target week (see `target_week`).
+
+    For now the plan is a stub built right away; the background generation job replaces it.
+    """
+    now = now or datetime.now(UTC)
+    # Hold the user's row so two requests at once can't both pass the quota check.
+    await UserRepository(session).lock(user.id)
+    quota = await get_quota(session, user, settings, request.tz, now)
+    if quota.exhausted:
+        raise QuotaExceededError(quota.resets_at)
+
+    week_start = target_week(request.tz, now)
+    stub = build_stub_plan(request, week_start)
+    plan = MealPlan(
+        user_id=user.id,
+        week_start=week_start,
+        status=PlanStatus.READY,
+        inputs=request.model_dump(mode="json"),
+        budget_cents=request.budget_cents,
+        est_total_cents=stub.est_total_cents,
+        avg_kcal=request.daily_kcal,
+        avg_protein_g=request.daily_protein_g,
+        created_at=now,
+        recipes=stub.recipes,
+        meals=stub.meals,
+        grocery_items=stub.grocery_items,
+    )
+    repo = MealPlanRepository(session)
+    await repo.add(plan)
+    await session.commit()
+    reloaded = await repo.get_for_user(plan.id, user.id)
+    assert reloaded is not None
+    return reloaded
+
+
+async def get_plan(session: AsyncSession, user: User, plan_id: uuid.UUID) -> MealPlan:
+    plan = await MealPlanRepository(session).get_for_user(plan_id, user.id)
+    if plan is None:
+        raise PlanNotFoundError
+    return plan
+
+
+async def current_plan(session: AsyncSession, user: User) -> MealPlan:
+    """The user's most recent ready plan."""
+    plan = await MealPlanRepository(session).latest_for_user(
+        user.id, status=PlanStatus.READY, with_children=True
+    )
+    if plan is None:
+        raise PlanNotFoundError
+    return plan
+
+
+async def plan_defaults(session: AsyncSession, user: User) -> PlanInputs | None:
+    """The A3 and A4 answers from the user's last plan, preferences and never-include included."""
+    plan = await MealPlanRepository(session).latest_for_user(user.id)
+    return None if plan is None else PlanInputs.model_validate(plan.inputs)
+
+
+async def set_meal_locked(
+    session: AsyncSession, user: User, plan_id: uuid.UUID, meal_id: uuid.UUID, locked: bool
+) -> PlannedMeal:
+    if await MealPlanRepository(session).get_for_user(plan_id, user.id) is None:
+        raise PlanNotFoundError
+    meal = await PlannedMealRepository(session).get_in_plan(meal_id, plan_id)
+    if meal is None:
+        raise PlanNotFoundError
+    meal.locked = locked
+    await session.commit()
+    return meal
