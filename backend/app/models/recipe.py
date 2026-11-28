@@ -2,7 +2,7 @@ import uuid
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import JSON, Date, Float, ForeignKey, Integer, String
+from sqlalchemy import JSON, Boolean, Date, Float, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -28,6 +28,8 @@ class Recipe(Base):
     kcal_per_serving: Mapped[int] = mapped_column(Integer)
     protein_g_per_serving: Mapped[int] = mapped_column(Integer)
     active_minutes: Mapped[int] = mapped_column(Integer)
+    # The batch covers more days than food keeps in the fridge, so freeze some portions.
+    needs_freezing: Mapped[bool] = mapped_column(Boolean, default=False)
     # [{"name": ..., "quantity": ..., "unit": ...}]
     ingredients: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     steps: Mapped[list[str]] = mapped_column(JSON, default=list)

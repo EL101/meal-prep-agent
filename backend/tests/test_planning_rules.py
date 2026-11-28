@@ -49,17 +49,19 @@ def test_days_before_the_first_cook_day_belong_to_the_last_window():
 
 
 @pytest.mark.parametrize(
-    ("cook_days", "minutes", "total"),
+    ("cook_days", "minutes", "meals_per_day", "total"),
     [
-        ([Weekday.SUN], 90, 2),
-        ([Weekday.SUN, Weekday.WED], 90, 4),
-        (list(Weekday)[:5], 90, 8),  # 10 capped at 8
-        (list(Weekday), 90, 8),  # 14 capped at 8
-        (list(Weekday), 30, 7),  # at least 1 a cook day
-        ([Weekday.SUN, Weekday.WED], 180, 8),
+        ([Weekday.SUN], 90, 3, 2),
+        ([Weekday.SUN, Weekday.WED], 90, 3, 4),
+        (list(Weekday)[:5], 90, 3, 8),  # 10 capped at 8
+        (list(Weekday), 90, 3, 8),  # 14 capped at 8
+        (list(Weekday), 30, 3, 7),  # at least 1 a cook day
+        ([Weekday.SUN, Weekday.WED], 180, 3, 8),
+        # One meal a day, cooked daily: 1 dish a day, not 4 with 3 left uneaten.
+        (list(Weekday), 180, 1, 7),
     ],
 )
-def test_unique_dish_counts(cook_days, minutes, total):
-    counts = unique_dish_counts(cook_windows(SUNDAY, cook_days), minutes)
+def test_unique_dish_counts(cook_days, minutes, meals_per_day, total):
+    counts = unique_dish_counts(cook_windows(SUNDAY, cook_days), minutes, meals_per_day)
     assert sum(counts) == total
     assert all(c >= 1 for c in counts)

@@ -12,6 +12,7 @@ from app.models.meal_plan import MealPlan, PlanStatus
 from app.models.planned_meal import PlannedMeal
 from app.models.user import User
 from app.repositories.meal_plan import MealPlanRepository, PlannedMealRepository
+from app.repositories.user import UserRepository
 from app.schemas.plan import PlanInputs, PlanRequest
 from app.services.planning_rules import local_today, week_start_on_or_after
 from app.services.stub_plan import build_stub_plan
@@ -79,6 +80,8 @@ async def request_plan(
     For now the plan is a stub built right away; the background generation job replaces it.
     """
     now = now or datetime.now(UTC)
+    # Hold the user's row so two requests at once can't both pass the quota check.
+    await UserRepository(session).lock(user.id)
     quota = await get_quota(session, user, settings, request.tz, now)
     if quota.exhausted:
         raise QuotaExceededError(quota.resets_at)

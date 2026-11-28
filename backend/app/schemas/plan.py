@@ -119,6 +119,7 @@ class RecipeRead(BaseModel):
     kcal_per_serving: int
     protein_g_per_serving: int
     active_minutes: int
+    needs_freezing: bool
     ingredients: list[dict]
     steps: list[str]
 

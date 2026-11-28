@@ -69,12 +69,17 @@ def cook_windows(week_start: date, cook_days: list[Weekday]) -> list[CookWindow]
     return windows
 
 
-def unique_dish_counts(windows: list[CookWindow], session_minutes: int) -> list[int]:
+def unique_dish_counts(
+    windows: list[CookWindow], session_minutes: int, meals_per_day: int
+) -> list[int]:
     """Dishes to cook in each window: dishes per session, capped at 8 for the week.
 
-    The cap trims the longest-covered windows last, so short windows lose dishes first.
+    A window never gets more dishes than it has meals. The weekly cap trims the
+    longest-covered windows last, so short windows lose dishes first.
     """
-    counts = [dishes_per_session(session_minutes) for _ in windows]
+    counts = [
+        min(dishes_per_session(session_minutes), len(w.days) * meals_per_day) for w in windows
+    ]
     while sum(counts) > MAX_DISHES_PER_WEEK:
         # Take one from the window covering the fewest days that still has more than 1.
         i = min(

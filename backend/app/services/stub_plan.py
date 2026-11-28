@@ -28,7 +28,7 @@ class StubPlan:
 
 def build_stub_plan(request: PlanRequest, week_start: date) -> StubPlan:
     windows = cook_windows(week_start, request.cook_days)
-    counts = unique_dish_counts(windows, request.session_minutes)
+    counts = unique_dish_counts(windows, request.session_minutes, request.meals_per_day)
     kcal = round(request.daily_kcal / request.meals_per_day)
     protein = round(request.daily_protein_g / request.meals_per_day)
 
@@ -44,6 +44,7 @@ def build_stub_plan(request: PlanRequest, week_start: date) -> StubPlan:
                 kcal_per_serving=kcal,
                 protein_g_per_serving=protein,
                 active_minutes=request.session_minutes // count,
+                needs_freezing=window.needs_freezing,
                 ingredients=[],
                 steps=[],
             )

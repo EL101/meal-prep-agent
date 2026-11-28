@@ -54,12 +54,23 @@ def test_create_plan_returns_a_full_stub_week(client, user_token):
     assert {m["meal_number"] for m in plan["meals"]} == {1, 2, 3}
     servings = sum(r["batch_servings"] for r in plan["recipes"])
     assert servings == 21
+    # Sunday covers 3 days and Wednesday 4, so nothing needs freezing.
+    assert not any(r["needs_freezing"] for r in plan["recipes"])
 
     # The budget is a ceiling.
     assert plan["est_total_cents"] <= plan["budget_cents"] * 0.95
     assert plan["est_total_cents"] == sum(g["price_cents"] for g in plan["grocery_items"])
     eggs = [g for g in plan["grocery_items"] if g["in_kitchen"]]
     assert [(g["name"], g["price_cents"]) for g in eggs] == [("Eggs", 0)]
+
+
+def test_one_cook_day_and_few_meals(client, user_token):
+    body = plan_body(cook_days=["sun"], meals_per_day=1, session_minutes=180)
+    plan = client.post("/plans", json=body, headers=auth(user_token)).json()
+    assert len(plan["meals"]) == 7
+    assert all(r["batch_servings"] > 0 for r in plan["recipes"])
+    # One Sunday batch for 7 days: portions get frozen.
+    assert all(r["needs_freezing"] for r in plan["recipes"])
 
 
 def test_get_plan_only_for_its_owner(client, user_token):

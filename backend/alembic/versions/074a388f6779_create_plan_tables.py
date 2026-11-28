@@ -64,6 +64,7 @@ def upgrade() -> None:
     sa.Column('kcal_per_serving', sa.Integer(), nullable=False),
     sa.Column('protein_g_per_serving', sa.Integer(), nullable=False),
     sa.Column('active_minutes', sa.Integer(), nullable=False),
+    sa.Column('needs_freezing', sa.Boolean(), nullable=False),
     sa.Column('ingredients', sa.JSON(), nullable=False),
     sa.Column('steps', sa.JSON(), nullable=False),
     sa.ForeignKeyConstraint(['plan_id'], ['meal_plans.id'], ondelete='CASCADE'),
