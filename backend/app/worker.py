@@ -30,6 +30,7 @@ class WorkerSettings:
     functions: ClassVar = [generate_plan_job]
     on_startup = startup
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url or "redis://localhost:6379")
-    # Claude plus solving takes 20 to 60 seconds; leave room for retries.
+    # Claude plus solving takes 20 to 60 seconds. plan_deadline_seconds (240) ends a slow job
+    # first and marks its plan failed, so this cancel should never fire.
     job_timeout = 300
     max_jobs = 4

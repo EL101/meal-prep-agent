@@ -1,6 +1,7 @@
 """Checks every drafted recipe must pass. Pure functions, so each rule has a unit test."""
 
 import re
+import unicodedata
 
 from app.schemas.plan import Equipment
 from app.services.recipe_ai import DraftRecipe
@@ -23,9 +24,21 @@ def _singular(word: str) -> str:
     return word
 
 
+# Scripts written without spaces between words. Each character is its own token there, so
+# "味噌" still matches inside "味噌汁".
+_UNSPACED = "\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+_TOKEN = re.compile(f"[{_UNSPACED}]|[^\\W\\d_{_UNSPACED}]+")
+
+
 def words(text: str) -> list[str]:
-    """Lower-case, singular words, with accents and punctuation dropped."""
-    return [_singular(w) for w in re.findall(r"[a-z]+", text.lower())]
+    """Lower-case, singular words in any script, with accents and punctuation dropped.
+
+    "Jalapeño" and "jalapeno" give the same word. Both sides of a match go through this, so
+    dropping marks can only make a never-include term match more, never less.
+    """
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    plain = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return [_singular(w) for w in _TOKEN.findall(plain)]
 
 
 def _contains(haystack: list[str], needle: list[str]) -> bool:

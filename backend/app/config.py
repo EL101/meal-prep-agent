@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     budget_safety_margin: float = 0.95
     # Times a plan that doesn't fit goes back to Claude for cheaper or better-fitting dishes.
     plan_max_retries: int = 2
+    # Seconds a plan job may run before it is marked failed. Keep it under the worker's
+    # job_timeout (300) so the job records the failure instead of being cancelled.
+    plan_deadline_seconds: int = 240
 
 
 @lru_cache

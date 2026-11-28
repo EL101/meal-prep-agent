@@ -178,7 +178,7 @@ async def test_kitchen_items_and_staples_are_free():
         return recipes
 
     best, _ = await generator(FakeDrafter([from_kitchen], analysis=analysis)).generate(
-        request(restricted_ingredients=[]), SUNDAY
+        request(restricted_ingredients=[], inventory=[{"name": "chicken breast"}]), SUNDAY
     )
     chicken = next(g for g in best.groceries if g.key == "bls:chicken_breast")
     oil = next(g for g in best.groceries if g.key == "name:olive oil")
@@ -194,3 +194,56 @@ async def test_plans_use_the_latest_fetched_prices():
     chicken = next(g for g in pricier.groceries if g.key == "bls:chicken_breast")
     assert chicken.package.price_cents == 600
     assert pricier.result.total_cents > seed.result.total_cents
+
+
+async def test_only_kitchen_items_the_user_gave_are_free():
+    # Claude adds an item the user never listed; it must not be credited.
+    analysis = RequestAnalysis(
+        restricted_terms=[],
+        dish_count=None,
+        staples_on_hand=True,
+        taste_notes="",
+        inventory=[
+            InventoryWeight(name="Eggs", grams=300),
+            InventoryWeight(name="Chicken breast", grams=2000),
+        ],
+    )
+
+    def from_kitchen(brief):
+        recipes = bowls_for(brief)
+        for r in recipes:
+            r.ingredients[0].inventory_name = "chicken breast"
+        return recipes
+
+    drafter = FakeDrafter([from_kitchen], analysis=analysis)
+    best, _ = await generator(drafter).generate(
+        request(restricted_ingredients=[], inventory=[{"name": "eggs", "quantity": 6}]), SUNDAY
+    )
+    assert drafter.briefs[0].inventory == ["Eggs"]
+    chicken = next(g for g in best.groceries if g.key == "bls:chicken_breast")
+    assert chicken.on_hand_grams == 0
+
+
+async def test_staples_must_be_bought_when_preferences_say_so():
+    analysis = RequestAnalysis(
+        restricted_terms=[], dish_count=None, staples_on_hand=False, taste_notes="", inventory=[]
+    )
+    drafter = FakeDrafter(analysis=analysis)
+    best, _ = await generator(drafter).generate(request(restricted_ingredients=[]), SUNDAY)
+    assert drafter.briefs[0].staples_on_hand is False
+    oil = next(g for g in best.groceries if g.key == "name:olive oil")
+    assert not oil.staple
+
+
+async def test_solver_grams_match_the_saved_recipe():
+    def fractional(brief):
+        recipes = bowls_for(brief)
+        for r in recipes:
+            r.ingredients[2].grams_per_serving = 0.4  # rounds to 0, so it's floored at 1 g
+        return recipes
+
+    best, _ = await generator(FakeDrafter([fractional])).generate(request(), SUNDAY)
+    from app.services.plan_generation import serving_grams
+
+    broccoli = best.recipes[0].ingredients[2]
+    assert serving_grams(broccoli) == 1

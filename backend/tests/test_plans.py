@@ -166,6 +166,40 @@ def test_the_job_refreshes_prices_before_reading_them(client, user_token):
     assert chicken["price_cents"] == 900 * chicken["quantity"]
 
 
+def test_a_price_read_failure_falls_back_to_seed_prices(client, user_token):
+    async def broken(session) -> None:
+        raise RuntimeError("db hiccup")
+
+    resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    client.portal.call(
+        run_plan_job,
+        client.sessionmaker,
+        client.plan_queue.plan_ids.pop(),
+        lambda: PlanGenerator(FakeDrafter(), FakeNutrition(), Settings(), refresh_prices=broken),
+    )
+    plan = client.get(f"/plans/{resp.json()['id']}", headers=auth(user_token)).json()
+    assert plan["status"] == "ready"
+
+
+def test_a_plan_past_its_deadline_fails_instead_of_staying_pending(client, user_token):
+    import anyio
+
+    class SlowDrafter(FakeDrafter):
+        async def draft(self, brief):
+            await anyio.sleep(5)
+            return await super().draft(brief)
+
+    resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    client.portal.call(
+        run_plan_job,
+        client.sessionmaker,
+        client.plan_queue.plan_ids.pop(),
+        lambda: PlanGenerator(SlowDrafter(), FakeNutrition(), Settings(plan_deadline_seconds=1)),
+    )
+    plan = client.get(f"/plans/{resp.json()['id']}", headers=auth(user_token)).json()
+    assert plan["status"] == "failed" and "took too long" in plan["error"]
+
+
 def test_missing_anthropic_key_fails_the_plan(client, user_token):
     resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
     plan_id = client.plan_queue.plan_ids.pop()

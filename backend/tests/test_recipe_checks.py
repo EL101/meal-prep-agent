@@ -41,6 +41,13 @@ def test_never_include_matches_ingredients_name_and_steps():
         ("soy sauce", "soy sauce", True),
         ("soy sauce", "sauce", False),
         ("milk", "buttermilk", False),
+        ("jalapeño", "jalapeno peppers", True),  # accents don't matter, either way round
+        ("jalapeno", "Jalapeño", True),
+        ("crème fraîche", "creme fraiche", True),
+        ("味噌", "味噌", True),  # non-Latin terms match too
+        ("味噌", "白味噌汁", True),  # no spaces between words in Japanese or Chinese
+        ("味噌", "醤油", False),
+        ("арахис", "Арахис жареный", True),
     ],
 )
 def test_never_include_word_matching(term, ingredient_name, hit):

@@ -11,6 +11,7 @@
    over budget, and a never-include hit in the final plan fails the job.
 """
 
+import asyncio
 import logging
 import math
 import uuid
@@ -143,6 +144,13 @@ class PlanGenerator:
         )
         if analysis.dish_count:
             counts = apply_dish_count(windows, counts, analysis.dish_count, request.meals_per_day)
+        # Only credit what the user said is in their kitchen, whatever Claude returned.
+        given = {" ".join(words(i.name)) for i in request.inventory}
+        analysis = analysis.model_copy(
+            update={
+                "inventory": [i for i in analysis.inventory if " ".join(words(i.name)) in given]
+            }
+        )
 
         brief = RecipeBrief(
             sessions=[
@@ -161,6 +169,7 @@ class PlanGenerator:
             meals_per_day=request.meals_per_day,
             inventory=[i.name for i in analysis.inventory],
             bls_catalog=bls_catalog(),
+            staples_on_hand=analysis.staples_on_hand,
         )
 
         best: Candidate | None = None
@@ -279,10 +288,11 @@ class PlanGenerator:
             budget_cap_cents=math.floor(request.budget_cents * self.settings.budget_safety_margin),
         )
         within_margin = True
-        result = self.solve(data)
+        # CP-SAT runs for up to SOLVE_SECONDS; keep it off the event loop.
+        result = await asyncio.to_thread(self.solve, data)
         if result is None:
             within_margin = False
-            result = self.solve(_with_cap(data, request.budget_cents))
+            result = await asyncio.to_thread(self.solve, _with_cap(data, request.budget_cents))
         if result is None:
             feedback.append(
                 f"Even the smallest portions of these dishes cost more than the "
@@ -326,8 +336,8 @@ class PlanGenerator:
                 found = await self.nutrition.lookup(ing.name)
                 per_k = found.kcal_per_100g if found else ing.est_kcal_per_100g
                 per_p = found.protein_g_per_100g if found else ing.est_protein_g_per_100g
-                k += ing.grams_per_serving * max(0.0, per_k) / 100
-                p += ing.grams_per_serving * max(0.0, per_p) / 100
+                k += serving_grams(ing) * max(0.0, per_k) / 100
+                p += serving_grams(ing) * max(0.0, per_p) / 100
             kcal.append(max(1, round(k)))
             protein.append(round(p))
         return kcal, protein
@@ -370,7 +380,7 @@ class PlanGenerator:
         grams: dict[str, int] = {}
         for ing in recipe.ingredients:
             key = self._key(ing)
-            grams[key] = grams.get(key, 0) + max(1, round(ing.grams_per_serving))
+            grams[key] = grams.get(key, 0) + serving_grams(ing)
         return grams
 
     @staticmethod
@@ -395,6 +405,11 @@ class PlanGenerator:
         if best.missing_dishes:
             notes.append("Some cook days have fewer dishes than planned.")
         return notes
+
+
+def serving_grams(ing: DraftIngredient) -> int:
+    """Whole grams in one serving. The solver, nutrition and the saved recipe all use this."""
+    return max(1, round(ing.grams_per_serving))
 
 
 def _with_cap(data: SolverInput, cap: int) -> SolverInput:
@@ -422,8 +437,8 @@ def _fill_plan(plan: MealPlan, best: Candidate, notes: list[str]) -> None:
             ingredients=[
                 {
                     "name": ing.name,
-                    "grams_per_serving": round(ing.grams_per_serving),
-                    "grams": round(ing.grams_per_serving * result.servings[r]),
+                    "grams_per_serving": serving_grams(ing),
+                    "grams": round(serving_grams(ing) * result.servings[r]),
                 }
                 for ing in draft.ingredients
             ],
@@ -445,7 +460,7 @@ def _fill_plan(plan: MealPlan, best: Candidate, notes: list[str]) -> None:
     for m in result.meals:
         for ing in best.recipes[m.recipe].ingredients:
             key = PlanGenerator._key(ing)
-            needed[key] = needed.get(key, 0) + ing.grams_per_serving * m.portion
+            needed[key] = needed.get(key, 0) + serving_grams(ing) * m.portion
 
     grocery_items = []
     for line in best.groceries:
@@ -497,18 +512,29 @@ async def generate_plan(
         return
     request = PlanRequest.model_validate(plan.inputs)
     week_start = plan.week_start
-    if generator.refresh_prices is not None:
-        await generator.refresh_prices(session)
-    latest_prices = await GroceryPriceRepository(session).unit_prices()
+    latest_prices: dict[str, int] = {}
+    try:
+        if generator.refresh_prices is not None:
+            await generator.refresh_prices(session)
+        latest_prices = await GroceryPriceRepository(session).unit_prices()
+    except Exception:
+        # Stale prices beat no plan: fall back to the catalog's seed prices.
+        logger.exception("plan %s: couldn't read grocery prices; using seed prices", plan_id)
     # Don't hold a transaction open through the Claude calls.
     await session.rollback()
 
     error: str | None = None
     best = notes = None
     try:
-        best, notes = await generator.generate(request, week_start, latest_prices)
+        # Below the worker's job timeout, so a slow plan is marked failed instead of being
+        # cancelled and left pending.
+        async with asyncio.timeout(generator.settings.plan_deadline_seconds):
+            best, notes = await generator.generate(request, week_start, latest_prices)
     except PlanGenerationError as e:
         error = str(e)
+    except TimeoutError:
+        logger.error("plan %s ran past its deadline", plan_id)
+        error = "Making your plan took too long. Try again."
     except Exception:
         logger.exception("plan %s failed", plan_id)
         error = "Something went wrong making your plan. Try again."

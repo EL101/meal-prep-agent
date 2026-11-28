@@ -105,6 +105,8 @@ class RecipeBrief:
     meals_per_day: int
     inventory: list[str]
     bls_catalog: list[str]
+    # False when the preferences say salt, pepper and oil must be bought too.
+    staples_on_hand: bool = True
     # Why earlier drafts were sent back, newest last.
     feedback: list[str] = field(default_factory=list)
 
@@ -139,7 +141,7 @@ Rules:
 - Each cook day's dishes together must fit in the session's hands-on minutes. Oven, slow \
 cooker or rice cooker time can overlap, so count only hands-on time.
 - When a cook day covers more than 4 days, every dish that day must freeze and reheat well.
-- Ingredients are for ONE serving, in raw grams. Salt, pepper and cooking oil can be left out.
+- Ingredients are for ONE serving, in raw grams.
 - Set price_key when an ingredient is one of the BLS price list items, and inventory_name \
 when it uses something already in the kitchen. Use kitchen items first.
 - Favor cheap, filling, protein-dense staples: the whole week must cost well under the budget."""
@@ -169,6 +171,12 @@ def _brief_prompt(brief: RecipeBrief) -> str:
             f"over {brief.meals_per_day} meals a day"
         ),
         f"Already in the kitchen: {', '.join(brief.inventory) or 'nothing'}",
+        (
+            "Salt, pepper and cooking oil are on hand and can be left out of the ingredients."
+            if brief.staples_on_hand
+            else "Salt, pepper and cooking oil are NOT on hand: list every one a recipe uses, "
+            "with its weight, so it goes on the shopping list."
+        ),
         "BLS price list (key: name):\n" + "\n".join(brief.bls_catalog),
     ]
     if brief.feedback:
