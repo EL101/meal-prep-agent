@@ -1,3 +1,4 @@
+import uuid
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -19,6 +20,12 @@ class Settings(BaseSettings):
     # Browser origins allowed to call the API (the Expo web build). Native apps don't send an
     # Origin, so they aren't affected. Set as a JSON list, e.g. CORS_ORIGINS='["https://app.example"]'.
     cors_origins: list[str] = ["http://localhost:8081"]
+
+    # Meal plans each account may make for any one week (Sunday to Saturday).
+    plans_per_week: int = 1
+    # Accounts with no weekly plan limit, as a JSON list of user ids,
+    # e.g. UNLIMITED_PLAN_USER_IDS='["9b2f..."]'.
+    unlimited_plan_user_ids: list[uuid.UUID] = []
 
 
 @lru_cache

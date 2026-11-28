@@ -1,0 +1,191 @@
+import uuid
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+from sqlalchemy import select
+
+from app.models.meal_plan import MealPlan
+from app.services import plan as plan_service
+from tests.conftest import make_token
+from tests.test_auth import auth
+
+TZ = "America/New_York"
+
+
+def plan_body(**overrides) -> dict:
+    body = {
+        "budget_cents": 6000,
+        "store": {"name": "Kroger, Main St"},
+        "daily_kcal": 2200,
+        "daily_protein_g": 160,
+        "cook_days": ["sun", "wed"],
+        "meals_per_day": 3,
+        "session_minutes": 90,
+        "equipment": ["oven", "stovetop"],
+        "preferences": "  Easy recipes with few dishes.  ",
+        "restricted_ingredients": ["Peanuts", " mushrooms ", "peanuts", ""],
+        "inventory": [{"name": "Eggs", "quantity": 6}],
+        "tz": TZ,
+    }
+    return body | overrides
+
+
+@pytest.fixture
+def user_token() -> str:
+    return make_token(sub=uuid.uuid4())
+
+
+def test_plans_require_sign_in(client):
+    assert client.post("/plans", json=plan_body()).status_code == 401
+    assert client.get("/plans/current").status_code == 401
+
+
+def test_create_plan_returns_a_full_stub_week(client, user_token):
+    resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    assert resp.status_code == 202
+    plan = resp.json()
+    assert plan["status"] == "ready"
+    assert datetime.fromisoformat(plan["week_start"]).weekday() == 6  # a Sunday
+
+    # Sunday and Wednesday at 90 minutes: 2 dishes each.
+    assert len(plan["recipes"]) == 4
+    # 3 numbered meals on each of 7 days.
+    assert len(plan["meals"]) == 21
+    assert {m["meal_number"] for m in plan["meals"]} == {1, 2, 3}
+    servings = sum(r["batch_servings"] for r in plan["recipes"])
+    assert servings == 21
+
+    # The budget is a ceiling.
+    assert plan["est_total_cents"] <= plan["budget_cents"] * 0.95
+    assert plan["est_total_cents"] == sum(g["price_cents"] for g in plan["grocery_items"])
+    eggs = [g for g in plan["grocery_items"] if g["in_kitchen"]]
+    assert [(g["name"], g["price_cents"]) for g in eggs] == [("Eggs", 0)]
+
+
+def test_get_plan_only_for_its_owner(client, user_token):
+    plan_id = client.post("/plans", json=plan_body(), headers=auth(user_token)).json()["id"]
+    assert client.get(f"/plans/{plan_id}", headers=auth(user_token)).json()["id"] == plan_id
+    other = make_token(sub=uuid.uuid4())
+    assert client.get(f"/plans/{plan_id}", headers=auth(other)).status_code == 404
+    missing = client.get(f"/plans/{uuid.uuid4()}", headers=auth(user_token))
+    assert missing.status_code == 404
+
+
+def test_current_plan(client, user_token):
+    assert client.get("/plans/current", headers=auth(user_token)).status_code == 404
+    plan_id = client.post("/plans", json=plan_body(), headers=auth(user_token)).json()["id"]
+    assert client.get("/plans/current", headers=auth(user_token)).json()["id"] == plan_id
+
+
+def test_defaults_come_from_the_last_plan(client, user_token):
+    first = client.get("/plans/defaults", headers=auth(user_token))
+    assert first.json() == {"inputs": None}
+
+    client.post("/plans", json=plan_body(), headers=auth(user_token))
+    inputs = client.get("/plans/defaults", headers=auth(user_token)).json()["inputs"]
+    assert inputs["budget_cents"] == 6000
+    assert inputs["preferences"] == "Easy recipes with few dishes."
+    assert inputs["restricted_ingredients"] == ["peanuts", "mushrooms"]
+    # Per-week answers aren't defaults.
+    assert "inventory" not in inputs and "tz" not in inputs
+
+
+def test_one_plan_per_week(client, user_token):
+    assert client.post("/plans", json=plan_body(), headers=auth(user_token)).status_code == 202
+    second = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    assert second.status_code == 429
+    assert "resets_at" in second.json()["detail"]
+
+    quota = client.get("/plans/quota", params={"tz": TZ}, headers=auth(user_token)).json()
+    assert quota["used"] == 1 and quota["limit"] == 1 and quota["remaining"] == 0
+    resets_at = datetime.fromisoformat(quota["resets_at"])
+    assert resets_at.weekday() == 0 and resets_at.hour == 0  # midnight Monday, local
+    assert timedelta(0) < resets_at - datetime.now(UTC) <= timedelta(days=8)
+
+
+@pytest.mark.parametrize(
+    ("now", "week_start"),
+    [
+        # Saturday evening in New York plans the week starting the next day.
+        (datetime(2026, 11, 28, 23, 0, tzinfo=UTC), date(2026, 11, 29)),
+        # On Sunday the plan is still for the week starting that day...
+        (datetime(2026, 11, 29, 15, 0, tzinfo=UTC), date(2026, 11, 29)),
+        # ...from Monday on, it's for the week after.
+        (datetime(2026, 11, 30, 15, 0, tzinfo=UTC), date(2026, 12, 6)),
+    ],
+)
+def test_target_week(now, week_start):
+    assert plan_service.target_week(TZ, now) == week_start
+
+
+def test_other_weeks_plans_and_failed_plans_dont_count(client, user_token):
+    client.post("/plans", json=plan_body(), headers=auth(user_token))
+
+    async def move_plans_back_a_week() -> None:
+        async with client.sessionmaker() as session:
+            for plan in (await session.execute(select(MealPlan))).scalars():
+                plan.week_start -= timedelta(days=7)
+            await session.commit()
+
+    client.portal.call(move_plans_back_a_week)
+    assert client.post("/plans", json=plan_body(), headers=auth(user_token)).status_code == 202
+
+    async def fail_plans() -> None:
+        async with client.sessionmaker() as session:
+            for plan in (await session.execute(select(MealPlan))).scalars():
+                plan.status = "failed"
+            await session.commit()
+
+    client.portal.call(fail_plans)
+    assert client.post("/plans", json=plan_body(), headers=auth(user_token)).status_code == 202
+
+
+def test_unlimited_accounts_have_no_quota(client, settings):
+    user_id = uuid.uuid4()
+    settings.unlimited_plan_user_ids = [user_id]
+    token = make_token(sub=user_id)
+    for _ in range(3):
+        assert client.post("/plans", json=plan_body(), headers=auth(token)).status_code == 202
+    quota = client.get("/plans/quota", params={"tz": TZ}, headers=auth(token)).json()
+    assert quota["used"] == 3 and quota["limit"] is None and quota["remaining"] is None
+
+
+def test_lock_a_meal(client, user_token):
+    plan = client.post("/plans", json=plan_body(), headers=auth(user_token)).json()
+    meal_id = plan["meals"][0]["id"]
+    url = f"/plans/{plan['id']}/meals/{meal_id}"
+    resp = client.patch(url, json={"locked": True}, headers=auth(user_token))
+    assert resp.status_code == 200 and resp.json()["locked"] is True
+    reread = client.get(f"/plans/{plan['id']}", headers=auth(user_token)).json()
+    assert reread["meals"][0]["locked"] is True
+
+    other = make_token(sub=uuid.uuid4())
+    assert client.patch(url, json={"locked": False}, headers=auth(other)).status_code == 404
+    wrong_meal = f"/plans/{plan['id']}/meals/{uuid.uuid4()}"
+    assert (
+        client.patch(wrong_meal, json={"locked": True}, headers=auth(user_token)).status_code == 404
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"budget_cents": 500},
+        {"session_minutes": 20},
+        {"session_minutes": 195},
+        {"meals_per_day": 7},
+        {"cook_days": []},
+        {"cook_days": ["sun", "sun"]},
+        {"equipment": ["grill"]},
+        {"tz": "Mars/Olympus_Mons"},
+        {"preferences": "x" * 501},
+    ],
+)
+def test_invalid_requests_are_rejected(client, user_token, overrides):
+    resp = client.post("/plans", json=plan_body(**overrides), headers=auth(user_token))
+    assert resp.status_code == 422
+
+
+def test_quota_rejects_unknown_time_zone(client, user_token):
+    resp = client.get("/plans/quota", params={"tz": "Nowhere"}, headers=auth(user_token))
+    assert resp.status_code == 422
