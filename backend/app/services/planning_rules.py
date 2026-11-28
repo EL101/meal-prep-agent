@@ -51,22 +51,31 @@ class CookWindow:
 
 
 def cook_windows(week_start: date, cook_days: list[Weekday]) -> list[CookWindow]:
-    """Split the 7 days starting `week_start` (a Sunday) by cook day.
+    """Split the plan's 7 days by cook day.
 
-    Days before the first cook day are covered by the last cook day's batch, since that food
-    is carried over from the week before.
+    The plan's days start on the first cook day of the week starting `week_start` (a Sunday),
+    so every meal is cooked before it's eaten, even on a first plan. With Tuesday and Friday,
+    the plan runs Tuesday to the next Monday, and the next week's plan picks up on Tuesday.
     """
-    week = [week_start + timedelta(days=i) for i in range(7)]
-    cook_dates = sorted(d for d in week if d.weekday() in {_WEEKDAY_INDEX[c] for c in cook_days})
-    windows: list[CookWindow] = []
-    for i, cook_date in enumerate(cook_dates):
-        end = cook_dates[i + 1] if i + 1 < len(cook_dates) else week_start + timedelta(days=7)
-        windows.append(CookWindow(cook_date, tuple(d for d in week if cook_date <= d < end)))
-    leading = tuple(d for d in week if d < cook_dates[0])
-    if leading:
-        last = windows[-1]
-        windows[-1] = CookWindow(last.cook_day, leading + last.days)
-    return windows
+    wanted = {_WEEKDAY_INDEX[c] for c in cook_days}
+    first = next(
+        week_start + timedelta(days=i)
+        for i in range(7)
+        if (week_start + timedelta(days=i)).weekday() in wanted
+    )
+    days = [first + timedelta(days=i) for i in range(7)]
+    cook_dates = [d for d in days if d.weekday() in wanted]
+    return [
+        CookWindow(
+            cook_date,
+            tuple(
+                d
+                for d in days
+                if cook_date <= d and (i + 1 == len(cook_dates) or d < cook_dates[i + 1])
+            ),
+        )
+        for i, cook_date in enumerate(cook_dates)
+    ]
 
 
 def unique_dish_counts(

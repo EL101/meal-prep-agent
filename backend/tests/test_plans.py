@@ -64,6 +64,18 @@ def test_create_plan_returns_a_full_stub_week(client, user_token):
     assert [(g["name"], g["price_cents"]) for g in eggs] == [("Eggs", 0)]
 
 
+def test_meals_start_on_the_first_cook_day(client, user_token):
+    plan = client.post(
+        "/plans", json=plan_body(cook_days=["tue", "fri"]), headers=auth(user_token)
+    ).json()
+    recipes = {r["id"]: r for r in plan["recipes"]}
+    dates = sorted({m["date"] for m in plan["meals"]})
+    assert len(dates) == 7
+    assert datetime.fromisoformat(dates[0]).weekday() == 1  # Tuesday
+    for meal in plan["meals"]:
+        assert meal["date"] >= recipes[meal["recipe_id"]]["cook_day"]
+
+
 def test_one_cook_day_and_few_meals(client, user_token):
     body = plan_body(cook_days=["sun"], meals_per_day=1, session_minutes=180)
     plan = client.post("/plans", json=body, headers=auth(user_token)).json()

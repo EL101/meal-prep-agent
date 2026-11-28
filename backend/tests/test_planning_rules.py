@@ -41,11 +41,15 @@ def test_one_cook_day_covers_the_whole_week_and_needs_freezing():
     assert window.needs_freezing
 
 
-def test_days_before_the_first_cook_day_belong_to_the_last_window():
-    tue, fri = cook_windows(SUNDAY, [Weekday.TUE, Weekday.FRI])
-    assert [d.weekday() for d in tue.days] == [1, 2, 3]  # Tue to Thu
-    assert [d.weekday() for d in fri.days] == [6, 0, 4, 5]  # Sun, Mon, then Fri, Sat
-    assert sum(len(w.days) for w in (tue, fri)) == 7
+def test_the_plan_starts_on_the_first_cook_day():
+    tue, fri = cook_windows(SUNDAY, [Weekday.FRI, Weekday.TUE])
+    assert tue.cook_day == date(2026, 12, 1)
+    assert tue.days == (date(2026, 12, 1), date(2026, 12, 2), date(2026, 12, 3))
+    assert fri.cook_day == date(2026, 12, 4)
+    # Fri to the next Mon, and nothing is eaten before it's cooked.
+    assert fri.days == tuple(date(2026, 12, d) for d in range(4, 8))
+    for window in (tue, fri):
+        assert all(day >= window.cook_day for day in window.days)
 
 
 @pytest.mark.parametrize(
