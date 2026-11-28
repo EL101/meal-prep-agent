@@ -181,6 +181,21 @@ def test_a_price_read_failure_falls_back_to_seed_prices(client, user_token):
     assert plan["status"] == "ready"
 
 
+def test_a_price_table_read_failure_uses_seed_prices(client, user_token, monkeypatch):
+    from app.repositories.grocery_price import GroceryPriceRepository
+    from app.services.pricing import bls_items
+
+    async def broken(self):
+        raise RuntimeError("db hiccup")
+
+    monkeypatch.setattr(GroceryPriceRepository, "unit_prices", broken)
+    plan = make_plan(client, user_token)
+    assert plan["status"] == "ready"
+    chicken = next(g for g in plan["grocery_items"] if g["name"] == "Chicken breast")
+    seed = bls_items()["chicken_breast"].package.price_cents
+    assert chicken["price_cents"] == seed * chicken["quantity"]
+
+
 def test_a_plan_past_its_deadline_fails_instead_of_staying_pending(client, user_token):
     import anyio
 

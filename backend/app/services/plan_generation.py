@@ -438,7 +438,9 @@ def _fill_plan(plan: MealPlan, best: Candidate, notes: list[str]) -> None:
                 {
                     "name": ing.name,
                     "grams_per_serving": serving_grams(ing),
-                    "grams": round(serving_grams(ing) * result.servings[r]),
+                    # Exact (servings are quarter steps), so the batches add up to what
+                    # the solver bought packages for.
+                    "grams": serving_grams(ing) * result.servings[r],
                 }
                 for ing in draft.ingredients
             ],
@@ -501,6 +503,23 @@ def _fill_plan(plan: MealPlan, best: Candidate, notes: list[str]) -> None:
     plan.error = None
 
 
+async def _latest_prices(
+    session: AsyncSession, generator: PlanGenerator, plan_id: uuid.UUID
+) -> dict[str, int]:
+    """Refreshed BLS prices, or {} (the catalog's seed prices) if they can't be read."""
+    latest: dict[str, int] = {}
+    try:
+        if generator.refresh_prices is not None:
+            await generator.refresh_prices(session)
+        latest = await GroceryPriceRepository(session).unit_prices()
+    except Exception:
+        # Stale prices beat no plan.
+        logger.exception("plan %s: couldn't read grocery prices; using seed prices", plan_id)
+    # Don't hold a transaction open through the Claude calls.
+    await session.rollback()
+    return latest
+
+
 async def generate_plan(
     session: AsyncSession, plan_id: uuid.UUID, generator: PlanGenerator
 ) -> None:
@@ -512,23 +531,13 @@ async def generate_plan(
         return
     request = PlanRequest.model_validate(plan.inputs)
     week_start = plan.week_start
-    latest_prices: dict[str, int] = {}
-    try:
-        if generator.refresh_prices is not None:
-            await generator.refresh_prices(session)
-        latest_prices = await GroceryPriceRepository(session).unit_prices()
-    except Exception:
-        # Stale prices beat no plan: fall back to the catalog's seed prices.
-        logger.exception("plan %s: couldn't read grocery prices; using seed prices", plan_id)
-    # Don't hold a transaction open through the Claude calls.
-    await session.rollback()
-
     error: str | None = None
     best = notes = None
     try:
-        # Below the worker's job timeout, so a slow plan is marked failed instead of being
-        # cancelled and left pending.
+        # Covers the price reads too. The worker's job timeout is this plus a margin, so a
+        # slow plan is marked failed below instead of being cancelled and left pending.
         async with asyncio.timeout(generator.settings.plan_deadline_seconds):
+            latest_prices = await _latest_prices(session, generator, plan_id)
             best, notes = await generator.generate(request, week_start, latest_prices)
     except PlanGenerationError as e:
         error = str(e)
