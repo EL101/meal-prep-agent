@@ -83,3 +83,16 @@ async def test_usda_lookup_caches_and_survives_errors():
     assert await usda.lookup("white rice") == Nutrients(130.0, 2.7)
     assert await usda.lookup("broken") is None
     assert calls == ["white rice", "broken"]
+
+
+def test_latest_fetched_price_overrides_the_seed():
+    rice = bls_items()["white_rice"]
+    kwargs = {
+        "est_grams": 1,
+        "est_price_cents": 1,
+        "est_label": "",
+        "category": "pantry_and_frozen",
+    }
+    assert package_for("white_rice", **kwargs).price_cents == rice.unit_price_cents * 2
+    fresh = package_for("white_rice", latest_prices={"white_rice": 300}, **kwargs)
+    assert fresh.price_cents == 600 and fresh.grams == rice.package.grams

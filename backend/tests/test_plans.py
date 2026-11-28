@@ -145,6 +145,27 @@ def test_a_plan_that_cant_fit_fails_and_frees_the_quota(client, user_token):
     assert client.post("/plans", json=plan_body(), headers=auth(user_token)).status_code == 202
 
 
+def test_the_job_refreshes_prices_before_reading_them(client, user_token):
+    from app.repositories.grocery_price import GroceryPriceRepository
+
+    async def refresh(session) -> None:
+        await GroceryPriceRepository(session).save(
+            "chicken_breast", "APU0000FF1101", 900, "2026-10", datetime.now(UTC)
+        )
+        await session.commit()
+
+    resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    client.portal.call(
+        run_plan_job,
+        client.sessionmaker,
+        client.plan_queue.plan_ids.pop(),
+        lambda: PlanGenerator(FakeDrafter(), FakeNutrition(), Settings(), refresh_prices=refresh),
+    )
+    plan = client.get(f"/plans/{resp.json()['id']}", headers=auth(user_token)).json()
+    chicken = next(g for g in plan["grocery_items"] if g["name"] == "Chicken breast")
+    assert chicken["price_cents"] == 900 * chicken["quantity"]
+
+
 def test_missing_anthropic_key_fails_the_plan(client, user_token):
     resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
     plan_id = client.plan_queue.plan_ids.pop()

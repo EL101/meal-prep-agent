@@ -34,4 +34,4 @@ Plan generation (one time):
 
 Until `REDIS_URL` is set, the API runs plan jobs in its own process. That works, but a deploy or restart mid-plan loses the job and leaves the plan pending.
 
-BLS prices live in `backend/app/data/bls_prices.json`. Refresh them with `cd backend && uv run python scripts/refresh_bls_prices.py`.
+Grocery prices come from the BLS API. Plan jobs fetch them at most once a day into the `grocery_prices` table, and fall back to the last saved prices if BLS is down. Set `BLS_API_KEY` ([free](https://data.bls.gov/registrationEngine/)) on the backend and worker: without it the keyless API allows 25 requests a day, which is enough but leaves no headroom. `backend/app/data/bls_prices.json` lists which BLS series each item uses and its package size; its prices are only a seed for before the first fetch. To fetch right away: `cd backend && uv run python scripts/refresh_bls_prices.py`.

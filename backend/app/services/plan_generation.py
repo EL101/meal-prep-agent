@@ -14,7 +14,7 @@
 import logging
 import math
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -24,6 +24,7 @@ from app.models.grocery_item import GroceryItem, PriceSource
 from app.models.meal_plan import MealPlan, PlanStatus
 from app.models.planned_meal import PlannedMeal
 from app.models.recipe import Recipe
+from app.repositories.grocery_price import GroceryPriceRepository
 from app.repositories.meal_plan import MealPlanRepository
 from app.schemas.plan import PlanRequest
 from app.services.nutrition import NutritionSource
@@ -112,13 +113,20 @@ class PlanGenerator:
         nutrition: NutritionSource,
         settings: Settings,
         solver: Callable[[SolverInput], SolverResult | None] = solve,
+        refresh_prices: Callable[[AsyncSession], Awaitable[None]] | None = None,
     ) -> None:
         self.drafter = drafter
         self.nutrition = nutrition
         self.settings = settings
         self.solve = solver
+        self.latest_prices: dict[str, int] = {}
+        # Called with the job's session before prices are read (see price_refresh).
+        self.refresh_prices = refresh_prices
 
-    async def generate(self, request: PlanRequest, week_start) -> tuple[Candidate, list[str]]:
+    async def generate(
+        self, request: PlanRequest, week_start, latest_prices: dict[str, int] | None = None
+    ) -> tuple[Candidate, list[str]]:
+        self.latest_prices = latest_prices or {}
         windows = cook_windows(week_start, request.cook_days)
         counts = unique_dish_counts(windows, request.session_minutes, request.meals_per_day)
 
@@ -348,6 +356,7 @@ class PlanGenerator:
                             est_price_cents=ing.est_package_price_cents,
                             est_label=ing.est_package_label,
                             category=ing.category,
+                            latest_prices=self.latest_prices,
                         ),
                         staple=analysis.staples_on_hand and is_staple(ing.name),
                     )
@@ -488,13 +497,16 @@ async def generate_plan(
         return
     request = PlanRequest.model_validate(plan.inputs)
     week_start = plan.week_start
+    if generator.refresh_prices is not None:
+        await generator.refresh_prices(session)
+    latest_prices = await GroceryPriceRepository(session).unit_prices()
     # Don't hold a transaction open through the Claude calls.
     await session.rollback()
 
     error: str | None = None
     best = notes = None
     try:
-        best, notes = await generator.generate(request, week_start)
+        best, notes = await generator.generate(request, week_start, latest_prices)
     except PlanGenerationError as e:
         error = str(e)
     except Exception:

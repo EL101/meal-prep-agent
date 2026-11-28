@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     # USDA FoodData Central key (https://fdc.nal.usda.gov/api-key-signup). Without one,
     # nutrition comes from Claude's per-ingredient estimates.
     usda_api_key: str = ""
+    # BLS API key (free: https://data.bls.gov/registrationEngine/). Optional: without it the
+    # daily price refresh uses the keyless API, limited to 25 requests a day.
+    bls_api_key: str = ""
     # Share of the budget the solver aims to spend, so price drift or tax can't push the real
     # bill over. The budget itself is never exceeded.
     budget_safety_margin: float = 0.95

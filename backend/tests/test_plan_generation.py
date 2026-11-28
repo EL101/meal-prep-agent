@@ -186,3 +186,11 @@ async def test_kitchen_items_and_staples_are_free():
     assert oil.staple
     plain = await generator().generate(request(restricted_ingredients=[]), SUNDAY)
     assert best.result.total_cents < plain[0].result.total_cents
+
+
+async def test_plans_use_the_latest_fetched_prices():
+    seed, _ = await generator().generate(request(), SUNDAY)
+    pricier, _ = await generator().generate(request(), SUNDAY, {"chicken_breast": 600})
+    chicken = next(g for g in pricier.groceries if g.key == "bls:chicken_breast")
+    assert chicken.package.price_cents == 600
+    assert pricier.result.total_cents > seed.result.total_cents

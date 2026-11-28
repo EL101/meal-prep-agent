@@ -16,6 +16,7 @@ from app.config import Settings
 from app.db import SessionLocal
 from app.services.nutrition import NoNutritionSource, NutritionSource, UsdaNutrition
 from app.services.plan_generation import PlanGenerator, run_plan_job
+from app.services.price_refresh import refresh_if_stale
 from app.services.recipe_ai import ClaudeRecipeDrafter
 
 logger = logging.getLogger(__name__)
@@ -34,7 +35,12 @@ def nutrition_source(settings: Settings) -> NutritionSource:
 def build_generator(settings: Settings, nutrition: NutritionSource) -> PlanGenerator:
     """A generator with its own Claude client, so token counts are per plan."""
     drafter = ClaudeRecipeDrafter(settings.anthropic_api_key, settings.anthropic_model)
-    return PlanGenerator(drafter, nutrition, settings)
+    return PlanGenerator(
+        drafter,
+        nutrition,
+        settings,
+        refresh_prices=lambda session: refresh_if_stale(session, settings.bls_api_key),
+    )
 
 
 class ArqPlanJobQueue:
