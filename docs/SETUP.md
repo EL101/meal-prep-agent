@@ -25,3 +25,13 @@ One-time Railway setup:
 1. Create a Railway project with a service for the backend and add a Postgres database. Set the service's `DATABASE_URL` to the Postgres URL with the `postgresql+asyncpg://` scheme.
 2. In the Railway project settings, create a **project token**.
 3. In GitHub → Settings → Secrets and variables → Actions, add the secret `RAILWAY_TOKEN` (the token) and the variable `RAILWAY_SERVICE` (the service name).
+
+Plan generation (one time):
+1. Set `ANTHROPIC_API_KEY` on the backend service, and `USDA_API_KEY` ([free key](https://fdc.nal.usda.gov/api-key-signup)) for USDA nutrition. Without the USDA key, nutrition comes from Claude's estimates.
+2. Add a Redis database to the Railway project, and set `REDIS_URL` on the backend service to its URL.
+3. Add a second service from the same repo for the worker, with root directory `backend` and config-as-code path `/backend/railway.worker.toml` (it runs `arq app.worker.WorkerSettings` and has no health check). Give it the same `DATABASE_URL`, `REDIS_URL`, `ANTHROPIC_API_KEY` and `USDA_API_KEY`.
+4. Add the GitHub Actions variable `RAILWAY_WORKER_SERVICE` (the worker's service name) so pushes to `main` deploy it too.
+
+Until `REDIS_URL` is set, the API runs plan jobs in its own process. That works, but a deploy or restart mid-plan loses the job and leaves the plan pending.
+
+Grocery prices come from the BLS API. Plan jobs fetch them at most once a day into the `grocery_prices` table, and fall back to the last saved prices if BLS is down. Set `BLS_API_KEY` ([free](https://data.bls.gov/registrationEngine/)) on the backend and worker: without it the keyless API allows 25 requests a day, which is enough but leaves no headroom. `backend/app/data/bls_prices.json` lists which BLS series each item uses and its package size; its prices are only a seed for before the first fetch. To fetch right away: `cd backend && uv run python scripts/refresh_bls_prices.py`.

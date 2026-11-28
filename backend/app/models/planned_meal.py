@@ -2,7 +2,7 @@ import uuid
 from datetime import date
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, Date, Float, ForeignKey, Integer
+from sqlalchemy import Boolean, Date, Float, ForeignKey, Integer, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -27,6 +27,8 @@ class PlannedMeal(Base):
     # Servings the user eats at this meal (0.5 to 2, set to hit their goals).
     portion: Mapped[float] = mapped_column(Float, default=1.0)
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Eaten 4 or more days after its cook day, so this portion goes in the freezer.
+    freeze: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     plan: Mapped["MealPlan"] = relationship(back_populates="meals")
     recipe: Mapped["Recipe"] = relationship()

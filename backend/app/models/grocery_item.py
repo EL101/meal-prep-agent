@@ -24,8 +24,10 @@ class PriceSource(StrEnum):
     RECEIPT = "receipt"
     KROGER = "kroger"
     BLS = "bls"
-    # Placeholder prices from the stub generator, until real pricing lands.
-    STUB = "stub"
+    # Claude's estimate, for items with no receipt, Kroger or BLS price.
+    ESTIMATE = "estimate"
+    # Items assumed on hand or already in the kitchen, at $0.
+    IN_KITCHEN = "in_kitchen"
 
 
 class GroceryItem(Base):

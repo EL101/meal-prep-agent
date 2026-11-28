@@ -4,9 +4,14 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from sqlalchemy import select
 
+from app.config import Settings
 from app.models.meal_plan import MealPlan
 from app.services import plan as plan_service
+from app.services.nutrition import NoNutritionSource
+from app.services.plan_generation import PlanGenerator, run_plan_job
+from app.services.plan_jobs import build_generator
 from tests.conftest import make_token
+from tests.plan_fakes import FakeDrafter, FakeNutrition
 from tests.test_auth import auth
 
 TZ = "America/New_York"
@@ -35,39 +40,80 @@ def user_token() -> str:
     return make_token(sub=uuid.uuid4())
 
 
+def run_plan_jobs(client, drafter: FakeDrafter | None = None) -> None:
+    """Run every queued plan job, as the arq worker would, with fake Claude and USDA."""
+    while client.plan_queue.plan_ids:
+        plan_id = client.plan_queue.plan_ids.pop(0)
+        client.portal.call(
+            run_plan_job,
+            client.sessionmaker,
+            plan_id,
+            lambda: PlanGenerator(drafter or FakeDrafter(), FakeNutrition(), Settings()),
+        )
+
+
+def make_plan(client, token: str, **overrides) -> dict:
+    """POST a plan, run its job, and read it back."""
+    resp = client.post("/plans", json=plan_body(**overrides), headers=auth(token))
+    assert resp.status_code == 202, resp.text
+    run_plan_jobs(client)
+    return client.get(f"/plans/{resp.json()['id']}", headers=auth(token)).json()
+
+
 def test_plans_require_sign_in(client):
     assert client.post("/plans", json=plan_body()).status_code == 401
     assert client.get("/plans/current").status_code == 401
 
 
-def test_create_plan_returns_a_full_stub_week(client, user_token):
+def test_create_plan_queues_a_pending_plan(client, user_token):
     resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
     assert resp.status_code == 202
     plan = resp.json()
-    assert plan["status"] == "ready"
+    assert plan["status"] == "pending"
+    assert plan["recipes"] == [] and plan["meals"] == [] and plan["grocery_items"] == []
+    assert client.plan_queue.plan_ids == [uuid.UUID(plan["id"])]
     assert datetime.fromisoformat(plan["week_start"]).weekday() == 6  # a Sunday
+
+
+def test_the_job_fills_in_a_full_week(client, user_token):
+    plan = make_plan(client, user_token)
+    assert plan["status"] == "ready" and plan["error"] is None
 
     # Sunday and Wednesday at 90 minutes: 2 dishes each.
     assert len(plan["recipes"]) == 4
     # 3 numbered meals on each of 7 days.
     assert len(plan["meals"]) == 21
     assert {m["meal_number"] for m in plan["meals"]} == {1, 2, 3}
-    servings = sum(r["batch_servings"] for r in plan["recipes"])
-    assert servings == 21
+    portions = sum(m["portion"] for m in plan["meals"])
+    assert sum(r["batch_servings"] for r in plan["recipes"]) == pytest.approx(portions)
+    assert all(0.5 <= m["portion"] <= 2 for m in plan["meals"])
     # Sunday covers 3 days and Wednesday 4, so nothing needs freezing.
     assert not any(r["needs_freezing"] for r in plan["recipes"])
+    assert not any(m["freeze"] for m in plan["meals"])
 
-    # The budget is a ceiling.
+    # The budget is a ceiling, with the 95% target.
     assert plan["est_total_cents"] <= plan["budget_cents"] * 0.95
     assert plan["est_total_cents"] == sum(g["price_cents"] for g in plan["grocery_items"])
-    eggs = [g for g in plan["grocery_items"] if g["in_kitchen"]]
-    assert [(g["name"], g["price_cents"]) for g in eggs] == [("Eggs", 0)]
+    assert abs(plan["avg_kcal"] - 2200) <= 220
+    assert abs(plan["avg_protein_g"] - 160) <= 16
+    bought = {g["name"]: g for g in plan["grocery_items"] if not g["in_kitchen"]}
+    assert bought["Chicken breast"]["price_source"] == "bls"
+    assert bought["Broccoli"]["price_source"] == "estimate"
+    assert bought["Chicken breast"]["category"] == "meat"
+    # Oil is assumed on hand.
+    oil = next(g for g in plan["grocery_items"] if g["name"] == "Olive oil")
+    assert oil["in_kitchen"] and oil["price_cents"] == 0
+
+    async def tokens() -> tuple:
+        async with client.sessionmaker() as session:
+            row = await session.get(MealPlan, uuid.UUID(plan["id"]))
+            return row.claude_input_tokens, row.claude_output_tokens
+
+    assert client.portal.call(tokens) == (1100, 2050)
 
 
 def test_meals_start_on_the_first_cook_day(client, user_token):
-    plan = client.post(
-        "/plans", json=plan_body(cook_days=["tue", "fri"]), headers=auth(user_token)
-    ).json()
+    plan = make_plan(client, user_token, cook_days=["tue", "fri"])
     recipes = {r["id"]: r for r in plan["recipes"]}
     dates = sorted({m["date"] for m in plan["meals"]})
     assert len(dates) == 7
@@ -77,12 +123,145 @@ def test_meals_start_on_the_first_cook_day(client, user_token):
 
 
 def test_one_cook_day_and_few_meals(client, user_token):
-    body = plan_body(cook_days=["sun"], meals_per_day=1, session_minutes=180)
-    plan = client.post("/plans", json=body, headers=auth(user_token)).json()
+    plan = make_plan(client, user_token, cook_days=["sun"], meals_per_day=1, session_minutes=180)
     assert len(plan["meals"]) == 7
     assert all(r["batch_servings"] > 0 for r in plan["recipes"])
-    # One Sunday batch for 7 days: portions get frozen.
-    assert all(r["needs_freezing"] for r in plan["recipes"])
+    # One Sunday batch for 7 days: Thursday on gets frozen, and dishes with frozen portions
+    # say so.
+    frozen = [m for m in plan["meals"] if m["freeze"]]
+    assert [m["date"] for m in frozen] == sorted({m["date"] for m in plan["meals"]})[4:]
+    recipes = {r["id"]: r for r in plan["recipes"]}
+    for meal in plan["meals"]:
+        if meal["freeze"]:
+            assert recipes[meal["recipe_id"]]["needs_freezing"]
+
+
+def test_a_plan_that_cant_fit_fails_and_frees_the_quota(client, user_token):
+    plan = make_plan(client, user_token, budget_cents=1000)
+    assert plan["status"] == "failed"
+    assert "Couldn't fit a week of meals under $10" in plan["error"]
+    assert plan["recipes"] == [] and plan["est_total_cents"] is None
+    # Failed plans don't count, so the user can try again.
+    assert client.post("/plans", json=plan_body(), headers=auth(user_token)).status_code == 202
+
+
+def test_the_job_refreshes_prices_before_reading_them(client, user_token):
+    from app.repositories.grocery_price import GroceryPriceRepository
+
+    async def refresh(session) -> None:
+        await GroceryPriceRepository(session).save(
+            "chicken_breast", "APU0000FF1101", 900, "2026-10", datetime.now(UTC)
+        )
+        await session.commit()
+
+    resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    client.portal.call(
+        run_plan_job,
+        client.sessionmaker,
+        client.plan_queue.plan_ids.pop(),
+        lambda: PlanGenerator(FakeDrafter(), FakeNutrition(), Settings(), refresh_prices=refresh),
+    )
+    plan = client.get(f"/plans/{resp.json()['id']}", headers=auth(user_token)).json()
+    chicken = next(g for g in plan["grocery_items"] if g["name"] == "Chicken breast")
+    assert chicken["price_cents"] == 900 * chicken["quantity"]
+
+
+def test_a_price_read_failure_falls_back_to_seed_prices(client, user_token):
+    async def broken(session) -> None:
+        raise RuntimeError("db hiccup")
+
+    resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    client.portal.call(
+        run_plan_job,
+        client.sessionmaker,
+        client.plan_queue.plan_ids.pop(),
+        lambda: PlanGenerator(FakeDrafter(), FakeNutrition(), Settings(), refresh_prices=broken),
+    )
+    plan = client.get(f"/plans/{resp.json()['id']}", headers=auth(user_token)).json()
+    assert plan["status"] == "ready"
+
+
+def test_a_price_table_read_failure_uses_seed_prices(client, user_token, monkeypatch):
+    from app.repositories.grocery_price import GroceryPriceRepository
+    from app.services.pricing import bls_items
+
+    async def broken(self):
+        raise RuntimeError("db hiccup")
+
+    monkeypatch.setattr(GroceryPriceRepository, "unit_prices", broken)
+    plan = make_plan(client, user_token)
+    assert plan["status"] == "ready"
+    chicken = next(g for g in plan["grocery_items"] if g["name"] == "Chicken breast")
+    seed = bls_items()["chicken_breast"].package.price_cents
+    assert chicken["price_cents"] == seed * chicken["quantity"]
+
+
+def test_a_plan_past_its_deadline_fails_instead_of_staying_pending(client, user_token):
+    import anyio
+
+    class SlowDrafter(FakeDrafter):
+        async def draft(self, brief):
+            await anyio.sleep(5)
+            return await super().draft(brief)
+
+    resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    client.portal.call(
+        run_plan_job,
+        client.sessionmaker,
+        client.plan_queue.plan_ids.pop(),
+        lambda: PlanGenerator(SlowDrafter(), FakeNutrition(), Settings(plan_deadline_seconds=1)),
+    )
+    plan = client.get(f"/plans/{resp.json()['id']}", headers=auth(user_token)).json()
+    assert plan["status"] == "failed" and "took too long" in plan["error"]
+
+
+def test_a_price_refresh_past_the_deadline_fails_the_plan(client, user_token):
+    import anyio
+
+    from app.repositories.grocery_price import GroceryPriceRepository
+
+    async def slow_refresh(session) -> None:
+        await GroceryPriceRepository(session).save(
+            "chicken_breast", "APU0000FF1101", 900, "2026-10", datetime.now(UTC)
+        )
+        await anyio.sleep(5)
+
+    resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    client.portal.call(
+        run_plan_job,
+        client.sessionmaker,
+        client.plan_queue.plan_ids.pop(),
+        lambda: PlanGenerator(
+            FakeDrafter(),
+            FakeNutrition(),
+            Settings(plan_deadline_seconds=1),
+            refresh_prices=slow_refresh,
+        ),
+    )
+    plan = client.get(f"/plans/{resp.json()['id']}", headers=auth(user_token)).json()
+    assert plan["status"] == "failed" and "took too long" in plan["error"]
+
+
+def test_missing_anthropic_key_fails_the_plan(client, user_token):
+    resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    plan_id = client.plan_queue.plan_ids.pop()
+    client.portal.call(
+        run_plan_job,
+        client.sessionmaker,
+        plan_id,
+        lambda: build_generator(Settings(anthropic_api_key=""), NoNutritionSource()),
+    )
+    plan = client.get(f"/plans/{resp.json()['id']}", headers=auth(user_token)).json()
+    assert plan["status"] == "failed" and "no Anthropic key" in plan["error"]
+
+
+def test_a_queue_outage_fails_the_plan(client, user_token):
+    async def broken(plan_id):
+        raise ConnectionError("redis down")
+
+    client.plan_queue.enqueue = broken
+    plan = client.post("/plans", json=plan_body(), headers=auth(user_token)).json()
+    assert plan["status"] == "failed" and plan["error"]
 
 
 def test_get_plan_only_for_its_owner(client, user_token):
@@ -97,6 +276,9 @@ def test_get_plan_only_for_its_owner(client, user_token):
 def test_current_plan(client, user_token):
     assert client.get("/plans/current", headers=auth(user_token)).status_code == 404
     plan_id = client.post("/plans", json=plan_body(), headers=auth(user_token)).json()["id"]
+    # A pending plan isn't the current one yet.
+    assert client.get("/plans/current", headers=auth(user_token)).status_code == 404
+    run_plan_jobs(client)
     assert client.get("/plans/current", headers=auth(user_token)).json()["id"] == plan_id
 
 
@@ -174,7 +356,7 @@ def test_unlimited_accounts_have_no_quota(client, settings):
 
 
 def test_lock_a_meal(client, user_token):
-    plan = client.post("/plans", json=plan_body(), headers=auth(user_token)).json()
+    plan = make_plan(client, user_token)
     meal_id = plan["meals"][0]["id"]
     url = f"/plans/{plan['id']}/meals/{meal_id}"
     resp = client.patch(url, json={"locked": True}, headers=auth(user_token))

@@ -4,6 +4,7 @@ import pytest
 
 from app.schemas.plan import Weekday
 from app.services.planning_rules import (
+    apply_dish_count,
     cook_windows,
     dishes_per_session,
     unique_dish_counts,
@@ -69,3 +70,22 @@ def test_unique_dish_counts(cook_days, minutes, meals_per_day, total):
     counts = unique_dish_counts(cook_windows(SUNDAY, cook_days), minutes, meals_per_day)
     assert sum(counts) == total
     assert all(c >= 1 for c in counts)
+
+
+@pytest.mark.parametrize(
+    ("cook_days", "target", "meals_per_day", "expected"),
+    [
+        # Sunday covers 3 days, Wednesday 4: the extra dish goes to the longer window.
+        (["sun", "wed"], 3, 3, [1, 2]),
+        (["sun", "wed"], 4, 3, [2, 2]),
+        # Never fewer than one dish per cook day...
+        (["sun", "wed"], 1, 3, [1, 1]),
+        # ...or more than 8 for the week, or more dishes than meals.
+        (["sun"], 20, 3, [8]),
+        (["sun"], 20, 1, [7]),
+    ],
+)
+def test_apply_dish_count(cook_days, target, meals_per_day, expected):
+    windows = cook_windows(SUNDAY, [Weekday(d) for d in cook_days])
+    counts = unique_dish_counts(windows, 90, meals_per_day)
+    assert apply_dish_count(windows, counts, target, meals_per_day) == expected

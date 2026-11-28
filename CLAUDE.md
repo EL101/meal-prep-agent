@@ -10,6 +10,7 @@ Meal Prep Agent: a mobile app that builds weekly meal-prep plans. See README.md 
 Backend (run from `backend/`):
 - `uv sync`: install deps
 - `uv run fastapi dev app/main.py`: run the API on :8000
+- `uv run arq app.worker.WorkerSettings`: run the plan worker (needs `REDIS_URL`; without it the API runs plan jobs itself)
 - `uv run pytest`: tests
 - `uv run ruff check . && uv run ruff format --check .`: lint and format check
 - `uv run alembic revision --autogenerate -m "..."` then `uv run alembic upgrade head`: migrations

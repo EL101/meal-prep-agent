@@ -1,0 +1,9 @@
+# Config for the plan worker service on Railway. Point the worker service's config-as-code
+# path at /backend/railway.worker.toml (Settings → Config-as-code). Same image as the API.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+startCommand = "arq app.worker.WorkerSettings"
+restartPolicyType = "ON_FAILURE"

@@ -27,6 +27,26 @@ class Settings(BaseSettings):
     # e.g. UNLIMITED_PLAN_USER_IDS='["9b2f..."]'.
     unlimited_plan_user_ids: list[uuid.UUID] = []
 
+    # Plan generation (the arq worker). Without REDIS_URL, the API runs plan jobs in its own
+    # process, which is fine for local dev but loses jobs on restart.
+    redis_url: str = ""
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-opus-5-5"
+    # USDA FoodData Central key (https://fdc.nal.usda.gov/api-key-signup). Without one,
+    # nutrition comes from Claude's per-ingredient estimates.
+    usda_api_key: str = ""
+    # BLS API key (free: https://data.bls.gov/registrationEngine/). Optional: without it the
+    # daily price refresh uses the keyless API, limited to 25 requests a day.
+    bls_api_key: str = ""
+    # Share of the budget the solver aims to spend, so price drift or tax can't push the real
+    # bill over. The budget itself is never exceeded.
+    budget_safety_margin: float = 0.95
+    # Times a plan that doesn't fit goes back to Claude for cheaper or better-fitting dishes.
+    plan_max_retries: int = 2
+    # Seconds a plan job may run before it is marked failed. Keep it under the worker's
+    # job_timeout (300) so the job records the failure instead of being cancelled.
+    plan_deadline_seconds: int = 240
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -1,5 +1,6 @@
 """Meal plan rules: the weekly quota, creating a plan, and reading plans back."""
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -14,8 +15,10 @@ from app.models.user import User
 from app.repositories.meal_plan import MealPlanRepository, PlannedMealRepository
 from app.repositories.user import UserRepository
 from app.schemas.plan import PlanInputs, PlanRequest
+from app.services.plan_jobs import PlanJobQueue
 from app.services.planning_rules import local_today, week_start_on_or_after
-from app.services.stub_plan import build_stub_plan
+
+logger = logging.getLogger(__name__)
 
 
 class PlanNotFoundError(Exception):
@@ -72,12 +75,14 @@ async def request_plan(
     session: AsyncSession,
     user: User,
     settings: Settings,
+    queue: PlanJobQueue,
     request: PlanRequest,
     now: datetime | None = None,
 ) -> MealPlan:
-    """Check the quota, then make the plan for the target week (see `target_week`).
+    """Check the quota, then save a pending plan for the target week and queue its job.
 
-    For now the plan is a stub built right away; the background generation job replaces it.
+    The job (see `plan_generation`) fills in the plan and marks it ready or failed. A pending
+    plan counts against the quota; a failed one doesn't.
     """
     now = now or datetime.now(UTC)
     # Hold the user's row so two requests at once can't both pass the quota check.
@@ -86,25 +91,25 @@ async def request_plan(
     if quota.exhausted:
         raise QuotaExceededError(quota.resets_at)
 
-    week_start = target_week(request.tz, now)
-    stub = build_stub_plan(request, week_start)
     plan = MealPlan(
         user_id=user.id,
-        week_start=week_start,
-        status=PlanStatus.READY,
+        week_start=target_week(request.tz, now),
+        status=PlanStatus.PENDING,
         inputs=request.model_dump(mode="json"),
         budget_cents=request.budget_cents,
-        est_total_cents=stub.est_total_cents,
-        avg_kcal=request.daily_kcal,
-        avg_protein_g=request.daily_protein_g,
         created_at=now,
-        recipes=stub.recipes,
-        meals=stub.meals,
-        grocery_items=stub.grocery_items,
+        notes=[],
     )
     repo = MealPlanRepository(session)
     await repo.add(plan)
     await session.commit()
+    try:
+        await queue.enqueue(plan.id)
+    except Exception:
+        logger.exception("couldn't queue plan %s", plan.id)
+        plan.status = PlanStatus.FAILED
+        plan.error = "Couldn't start making your plan. Try again."
+        await session.commit()
     reloaded = await repo.get_for_user(plan.id, user.id)
     assert reloaded is not None
     return reloaded
