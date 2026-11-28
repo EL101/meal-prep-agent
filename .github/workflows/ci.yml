@@ -62,3 +62,6 @@ jobs:
           persist-credentials: false
       - run: npm install -g @railway/cli
       - run: railway up --ci --service "${{ vars.RAILWAY_SERVICE }}"
+      # The plan worker (arq), once its Railway service exists. See docs/SETUP.md.
+      - if: vars.RAILWAY_WORKER_SERVICE != ''
+        run: railway up --ci --service "${{ vars.RAILWAY_WORKER_SERVICE }}"

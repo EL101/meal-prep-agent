@@ -3,7 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from app.api.deps import CurrentUserDep, SessionDep, SettingsDep
+from app.api.deps import CurrentUserDep, PlanQueueDep, SessionDep, SettingsDep
 from app.schemas.plan import (
     MealLockUpdate,
     PlanDefaults,
@@ -24,10 +24,15 @@ _NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "Plan not found")
 
 @router.post("", response_model=PlanRead, status_code=status.HTTP_202_ACCEPTED)
 async def create_plan(
-    body: PlanRequest, user: CurrentUserDep, session: SessionDep, settings: SettingsDep
+    body: PlanRequest,
+    user: CurrentUserDep,
+    session: SessionDep,
+    settings: SettingsDep,
+    queue: PlanQueueDep,
 ) -> PlanRead:
+    """Start making a plan. It comes back pending; poll `GET /plans/{id}` until it's ready."""
     try:
-        plan = await plan_service.request_plan(session, user, settings, body)
+        plan = await plan_service.request_plan(session, user, settings, queue, body)
     except plan_service.QuotaExceededError as e:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,

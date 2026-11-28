@@ -43,6 +43,11 @@ class MealPlan(Base):
         ForeignKey("meal_plans.id", ondelete="SET NULL")
     )
     error: Mapped[str | None] = mapped_column(Text)
+    # Shown with a ready plan, e.g. a goal the budget couldn't reach.
+    notes: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    # Claude usage for the generation job, summed over every call and retry.
+    claude_input_tokens: Mapped[int | None] = mapped_column(Integer)
+    claude_output_tokens: Mapped[int | None] = mapped_column(Integer)
     # Set in Python (UTC) as well as by the database, so quota queries compare like with like.
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

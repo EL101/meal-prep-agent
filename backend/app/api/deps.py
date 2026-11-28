@@ -9,6 +9,7 @@ from app.config import Settings, get_settings
 from app.db import get_session
 from app.models.user import User
 from app.services.auth import InvalidTokenError, SupabaseTokenVerifier
+from app.services.plan_jobs import PlanJobQueue, plan_job_queue
 from app.services.user import get_or_create_user
 
 # Use in routes as `session: SessionDep`, then pass it to a service.
@@ -48,3 +49,11 @@ async def get_current_user(
 
 # Use in any route that needs a signed-in user: `user: CurrentUserDep`.
 CurrentUserDep = Annotated[User, Depends(get_current_user)]
+
+
+@lru_cache
+def get_plan_queue() -> PlanJobQueue:
+    return plan_job_queue(get_settings())
+
+
+PlanQueueDep = Annotated[PlanJobQueue, Depends(get_plan_queue)]

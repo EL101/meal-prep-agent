@@ -97,3 +97,23 @@ def unique_dish_counts(
         )
         counts[i] -= 1
     return counts
+
+
+def apply_dish_count(
+    windows: list[CookWindow], counts: list[int], target: int, meals_per_day: int
+) -> list[int]:
+    """Spread a dish count set in the preferences ("only 3 unique dishes") over the windows.
+
+    Every window keeps at least one dish and never gets more dishes than meals. Extra dishes
+    go to the windows whose dishes would otherwise be eaten most often.
+    """
+    capacity = [len(w.days) * meals_per_day for w in windows]
+    target = max(len(windows), min(target, MAX_DISHES_PER_WEEK, sum(capacity)))
+    result = [1] * len(windows)
+    while sum(result) < target:
+        i = max(
+            (i for i in range(len(windows)) if result[i] < capacity[i]),
+            key=lambda i: (len(windows[i].days) / result[i], -i),
+        )
+        result[i] += 1
+    return result

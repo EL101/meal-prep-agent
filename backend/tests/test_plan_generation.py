@@ -1,0 +1,188 @@
+from datetime import date, timedelta
+
+import pytest
+
+from app.config import Settings
+from app.schemas.plan import Equipment, PlanRequest
+from app.services.nutrition import Nutrients
+from app.services.plan_generation import PlanGenerator
+from app.services.recipe_ai import InventoryWeight, PlanGenerationError, RequestAnalysis
+from tests.plan_fakes import FakeDrafter, FakeNutrition, bowl, bowls_for, ingredient
+
+pytestmark = pytest.mark.anyio
+
+SUNDAY = date(2026, 11, 29)
+WEDNESDAY = SUNDAY + timedelta(days=3)
+
+
+def request(**overrides) -> PlanRequest:
+    fields = {
+        "budget_cents": 6000,
+        "store": {"name": "Kroger, Main St"},
+        "daily_kcal": 2200,
+        "daily_protein_g": 160,
+        "cook_days": ["sun", "wed"],
+        "meals_per_day": 3,
+        "session_minutes": 90,
+        "equipment": ["stovetop", "oven"],
+        "restricted_ingredients": ["peanuts"],
+        "tz": "America/New_York",
+    }
+    return PlanRequest(**(fields | overrides))
+
+
+def generator(drafter=None, nutrition=None, **settings) -> PlanGenerator:
+    return PlanGenerator(
+        drafter or FakeDrafter(), nutrition or FakeNutrition(), Settings(**settings)
+    )
+
+
+async def test_a_plan_that_fits_first_time():
+    drafter = FakeDrafter()
+    best, notes = await generator(drafter).generate(request(), SUNDAY)
+    assert len(drafter.briefs) == 1
+    assert [s.dishes for s in drafter.briefs[0].sessions] == [2, 2]
+    assert notes == []
+    assert best.within_margin
+    assert best.result.total_cents <= 6000 * 0.95
+    assert abs(best.result.avg_kcal - 2200) <= 220
+    assert abs(best.result.avg_protein_g - 160) <= 16
+
+
+async def test_never_include_is_expanded_and_sent_to_claude():
+    drafter = FakeDrafter()
+    await generator(drafter).generate(request(), SUNDAY)
+    assert drafter.briefs[0].restricted_terms == ["peanuts", "peanuts butter"]
+
+
+async def test_restricted_recipes_are_dropped_and_sent_back():
+    def with_peanuts(brief):
+        recipes = bowls_for(brief)
+        recipes[0] = bowl(
+            "Satay bowl", SUNDAY, ingredients=[*recipes[0].ingredients, ingredient("peanut", 20)]
+        )
+        return recipes
+
+    drafter = FakeDrafter([with_peanuts, bowls_for])
+    best, _ = await generator(drafter).generate(request(), SUNDAY)
+    assert len(drafter.briefs) == 2
+    assert any("Satay bowl uses never-include items" in f for f in drafter.briefs[1].feedback)
+    assert all("Satay" not in r.name for r in best.recipes)
+
+
+async def test_a_restricted_recipe_never_ships_even_after_retries():
+    def always_peanuts(brief):
+        return [
+            bowl(f"Peanut bowl {i}", s.cook_day, ingredients=[ingredient("peanuts", 30)])
+            for s in brief.sessions
+            for i in range(s.dishes)
+        ]
+
+    drafter = FakeDrafter([always_peanuts])
+    with pytest.raises(PlanGenerationError, match="Couldn't write recipes"):
+        await generator(drafter, plan_max_retries=2).generate(request(), SUNDAY)
+    assert len(drafter.briefs) == 3  # 1 try + 2 retries
+
+
+async def test_equipment_and_time_checks():
+    def bad(brief):
+        recipes = bowls_for(brief)
+        recipes[0] = bowl("Air fried", SUNDAY, equipment=[Equipment.AIR_FRYER])
+        recipes[2] = bowl("Slow", WEDNESDAY, active_minutes=80)
+        return recipes
+
+    drafter = FakeDrafter([bad, bowls_for])
+    await generator(drafter).generate(request(), SUNDAY)
+    feedback = drafter.briefs[1].feedback
+    assert any("Air fried needs equipment" in f for f in feedback)
+    assert any("Slow (80 min) was dropped" in f for f in feedback)
+
+
+async def test_best_under_budget_plan_with_a_note_when_goals_cant_be_met():
+    drafter = FakeDrafter()
+    best, notes = await generator(drafter).generate(
+        request(budget_cents=3000, daily_protein_g=250), SUNDAY
+    )
+    assert len(drafter.briefs) == 3
+    assert best.result.total_cents <= 3000
+    assert any(n.startswith("$30 gets you about") and "protein" in n for n in notes)
+
+
+async def test_never_over_budget():
+    drafter = FakeDrafter()
+    with pytest.raises(PlanGenerationError, match="Couldn't fit a week of meals under \\$10"):
+        await generator(drafter).generate(request(budget_cents=1000), SUNDAY)
+    assert "smallest portions" in drafter.briefs[-1].feedback[-1]
+
+
+async def test_full_budget_used_only_as_a_fallback_with_a_note():
+    # Find a budget where 95% is too tight but 100% fits.
+    for budget in range(2200, 4000, 50):
+        try:
+            best, notes = await generator().generate(
+                request(budget_cents=budget, daily_kcal=1000, daily_protein_g=0), SUNDAY
+            )
+        except PlanGenerationError:
+            continue
+        if not best.within_margin:
+            assert best.result.total_cents <= budget
+            assert any("less room than usual" in n for n in notes)
+            return
+        break
+    pytest.skip("no budget in range lands between the margin and the full budget")
+
+
+async def test_dish_count_from_preferences():
+    analysis = RequestAnalysis(
+        restricted_terms=[],
+        dish_count=3,
+        staples_on_hand=True,
+        taste_notes="",
+        inventory=[],
+    )
+    drafter = FakeDrafter(analysis=analysis)
+    best, _ = await generator(drafter).generate(request(restricted_ingredients=[]), SUNDAY)
+    assert [s.dishes for s in drafter.briefs[0].sessions] == [1, 2]
+    assert len(best.recipes) == 3
+
+
+async def test_one_cook_day_asks_for_freezer_friendly_dishes():
+    drafter = FakeDrafter()
+    await generator(drafter).generate(request(cook_days=["sun"], session_minutes=180), SUNDAY)
+    (session,) = drafter.briefs[0].sessions
+    assert session.needs_freezing and len(session.days) == 7
+
+
+async def test_usda_nutrition_wins_over_claudes_estimate():
+    # USDA says this "chicken breast" has no protein: the plan should then lack protein.
+    nutrition = FakeNutrition({"chicken breast": Nutrients(165, 0)})
+    best, notes = await generator(nutrition=nutrition).generate(request(), SUNDAY)
+    assert "chicken breast" in nutrition.lookups
+    assert best.protein[0] < 20
+    assert any("protein" in n for n in notes)
+
+
+async def test_kitchen_items_and_staples_are_free():
+    analysis = RequestAnalysis(
+        restricted_terms=[],
+        dish_count=None,
+        staples_on_hand=True,
+        taste_notes="",
+        inventory=[InventoryWeight(name="Chicken breast", grams=2000)],
+    )
+
+    def from_kitchen(brief):
+        recipes = bowls_for(brief)
+        for r in recipes:
+            r.ingredients[0].inventory_name = "chicken breast"
+        return recipes
+
+    best, _ = await generator(FakeDrafter([from_kitchen], analysis=analysis)).generate(
+        request(restricted_ingredients=[]), SUNDAY
+    )
+    chicken = next(g for g in best.groceries if g.key == "bls:chicken_breast")
+    oil = next(g for g in best.groceries if g.key == "name:olive oil")
+    assert chicken.on_hand_grams == 2000
+    assert oil.staple
+    plain = await generator().generate(request(restricted_ingredients=[]), SUNDAY)
+    assert best.result.total_cents < plain[0].result.total_cents

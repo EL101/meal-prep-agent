@@ -1,5 +1,6 @@
-# Local dev stack: `docker compose up -d` starts Postgres and the API on http://localhost:8000.
-# The API runs migrations on start and reloads when files in backend/app change.
+# Local dev stack: `docker compose up -d` starts Postgres, Redis, the API on
+# http://localhost:8000 and the plan worker. The API runs migrations on start and reloads when
+# files in backend/app change.
 services:
   postgres:
     image: postgres:16
@@ -15,6 +16,10 @@ services:
       timeout: 3s
       retries: 15
 
+  redis:
+    image: redis:7
+    ports: ["127.0.0.1:${REDIS_PORT:-6380}:6379"]
+
   api:
     build: ./backend
     # Supabase keys etc. come from backend/.env (copy backend/.env.example).
@@ -24,6 +29,7 @@ services:
     environment:
       # Inside Docker, Postgres is reached by its service name, not localhost.
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/mealprep
+      REDIS_URL: redis://redis:6379
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     volumes:
       - ./backend/app:/app/app
@@ -33,6 +39,24 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_started
+
+  # Generates plans queued by POST /plans. Restart it after changing backend/app.
+  worker:
+    build: ./backend
+    env_file:
+      - path: backend/.env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/mealprep
+      REDIS_URL: redis://redis:6379
+    command: arq app.worker.WorkerSettings
+    volumes:
+      - ./backend/app:/app/app
+    depends_on:
+      api:
+        condition: service_started
 
 volumes:
   pgdata:

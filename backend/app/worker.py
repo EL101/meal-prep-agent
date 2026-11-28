@@ -1,0 +1,35 @@
+"""The arq worker that generates plans. Run it with `uv run arq app.worker.WorkerSettings`."""
+
+import logging
+import uuid
+from typing import ClassVar
+
+from arq.connections import RedisSettings
+
+from app.config import get_settings
+from app.db import SessionLocal
+from app.services.plan_generation import run_plan_job
+from app.services.plan_jobs import build_generator, nutrition_source
+
+logging.basicConfig(level=logging.INFO)
+
+
+async def startup(ctx: dict) -> None:
+    # Shared across jobs, so USDA lookups are cached for the life of the worker.
+    ctx["nutrition"] = nutrition_source(get_settings())
+
+
+async def generate_plan_job(ctx: dict, plan_id: str) -> None:
+    settings = get_settings()
+    await run_plan_job(
+        SessionLocal, uuid.UUID(plan_id), lambda: build_generator(settings, ctx["nutrition"])
+    )
+
+
+class WorkerSettings:
+    functions: ClassVar = [generate_plan_job]
+    on_startup = startup
+    redis_settings = RedisSettings.from_dsn(get_settings().redis_url or "redis://localhost:6379")
+    # Claude plus solving takes 20 to 60 seconds; leave room for retries.
+    job_timeout = 300
+    max_jobs = 4

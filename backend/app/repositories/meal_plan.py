@@ -28,6 +28,16 @@ class MealPlanRepository(BaseRepository[MealPlan]):
         )
         return result.scalar_one_or_none()
 
+    async def get_with_children(self, plan_id: uuid.UUID) -> MealPlan | None:
+        """Any user's plan with its children loaded, for the generation job."""
+        result = await self.session.execute(
+            select(MealPlan)
+            .where(MealPlan.id == plan_id)
+            .options(*_WITH_CHILDREN)
+            .execution_options(populate_existing=True)
+        )
+        return result.scalar_one_or_none()
+
     async def latest_for_user(
         self, user_id: uuid.UUID, *, status: PlanStatus | None = None, with_children: bool = False
     ) -> MealPlan | None:

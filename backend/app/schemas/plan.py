@@ -133,6 +133,7 @@ class PlannedMealRead(BaseModel):
     recipe_id: uuid.UUID
     portion: float
     locked: bool
+    freeze: bool
 
 
 class GroceryItemRead(BaseModel):
@@ -159,6 +160,7 @@ class PlanRead(BaseModel):
     avg_kcal: int | None
     avg_protein_g: int | None
     error: str | None
+    notes: list[str]
     created_at: datetime
     recipes: list[RecipeRead]
     meals: list[PlannedMealRead]
