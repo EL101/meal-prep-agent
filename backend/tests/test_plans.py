@@ -215,6 +215,33 @@ def test_a_plan_past_its_deadline_fails_instead_of_staying_pending(client, user_
     assert plan["status"] == "failed" and "took too long" in plan["error"]
 
 
+def test_a_price_refresh_past_the_deadline_fails_the_plan(client, user_token):
+    import anyio
+
+    from app.repositories.grocery_price import GroceryPriceRepository
+
+    async def slow_refresh(session) -> None:
+        await GroceryPriceRepository(session).save(
+            "chicken_breast", "APU0000FF1101", 900, "2026-10", datetime.now(UTC)
+        )
+        await anyio.sleep(5)
+
+    resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    client.portal.call(
+        run_plan_job,
+        client.sessionmaker,
+        client.plan_queue.plan_ids.pop(),
+        lambda: PlanGenerator(
+            FakeDrafter(),
+            FakeNutrition(),
+            Settings(plan_deadline_seconds=1),
+            refresh_prices=slow_refresh,
+        ),
+    )
+    plan = client.get(f"/plans/{resp.json()['id']}", headers=auth(user_token)).json()
+    assert plan["status"] == "failed" and "took too long" in plan["error"]
+
+
 def test_missing_anthropic_key_fails_the_plan(client, user_token):
     resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
     plan_id = client.plan_queue.plan_ids.pop()

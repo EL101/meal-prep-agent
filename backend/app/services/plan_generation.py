@@ -548,6 +548,8 @@ async def generate_plan(
         logger.exception("plan %s failed", plan_id)
         error = "Something went wrong making your plan. Try again."
 
+    # A deadline can interrupt the price refresh mid-transaction; start clean before saving.
+    await session.rollback()
     plan = await repo.get_with_children(plan_id)
     if plan is None:
         return
