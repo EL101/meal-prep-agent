@@ -296,10 +296,19 @@ def test_defaults_come_from_the_last_plan(client, user_token):
 
 
 def test_one_plan_per_week(client, user_token):
-    assert client.post("/plans", json=plan_body(), headers=auth(user_token)).status_code == 202
+    first = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    assert first.status_code == 202
     second = client.post("/plans", json=plan_body(), headers=auth(user_token))
     assert second.status_code == 429
     assert "resets_at" in second.json()["detail"]
+    # While the first plan is still being made, the 429 points to it, so an app that lost the
+    # first response can still find the plan and wait for it.
+    assert second.json()["detail"]["pending_plan_id"] == first.json()["id"]
+
+    run_plan_jobs(client)
+    third = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    assert third.status_code == 429
+    assert third.json()["detail"]["pending_plan_id"] is None
 
     quota = client.get("/plans/quota", params={"tz": TZ}, headers=auth(user_token)).json()
     assert quota["used"] == 1 and quota["limit"] == 1 and quota["remaining"] == 0

@@ -26,9 +26,12 @@ class PlanNotFoundError(Exception):
 
 
 class QuotaExceededError(Exception):
-    def __init__(self, resets_at: datetime) -> None:
+    def __init__(self, resets_at: datetime, pending_plan_id: uuid.UUID | None = None) -> None:
         super().__init__(f"Weekly plan limit reached; resets at {resets_at.isoformat()}")
         self.resets_at = resets_at
+        # This week's plan when it's still being made, so a client that lost the first
+        # response can find it and wait for it instead of being stuck until the reset.
+        self.pending_plan_id = pending_plan_id
 
 
 @dataclass(frozen=True)
@@ -89,7 +92,12 @@ async def request_plan(
     await UserRepository(session).lock(user.id)
     quota = await get_quota(session, user, settings, request.tz, now)
     if quota.exhausted:
-        raise QuotaExceededError(quota.resets_at)
+        pending = await MealPlanRepository(session).latest_for_user(
+            user.id, status=PlanStatus.PENDING
+        )
+        week_start = target_week(request.tz, now)
+        pending_id = pending.id if pending and pending.week_start == week_start else None
+        raise QuotaExceededError(quota.resets_at, pending_id)
 
     plan = MealPlan(
         user_id=user.id,

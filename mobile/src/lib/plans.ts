@@ -106,7 +106,8 @@ export const getPlanDefaults = () => apiFetch<PlanDefaults>('/plans/defaults');
 export const createPlan = (body: PlanRequest) =>
   apiFetch<Plan>('/plans', { method: 'POST', body: JSON.stringify(body) });
 
-export const getPlan = (id: string) => apiFetch<Plan>(`/plans/${encodeURIComponent(id)}`);
+export const getPlan = (id: string, signal?: AbortSignal) =>
+  apiFetch<Plan>(`/plans/${encodeURIComponent(id)}`, { signal });
 
 /** The device's IANA time zone, or UTC if the runtime can't say. */
 export function deviceTimeZone(): string {

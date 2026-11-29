@@ -1,6 +1,6 @@
 import Slider from '@react-native-community/slider';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AddChip, Chip, RemovableChip, Stepper } from '../../components/Controls';
@@ -39,6 +39,9 @@ export default function CookScreen() {
   const [adding, setAdding] = useState(false);
   const [newFood, setNewFood] = useState('');
 
+  // An error from the last try may not apply once an answer changes.
+  useEffect(() => setSubmitError(null), [draft]);
+
   if (draft.status === 'loading') return <FlowLoading />;
 
   const errors = cookErrors(draft);
@@ -65,6 +68,13 @@ export default function CookScreen() {
       const plan = await createPlan(toPlanRequest(draft, deviceTimeZone()));
       router.push({ pathname: '/plan/planning', params: { id: plan.id } });
     } catch (e) {
+      // This week's plan is already being made: most likely the first try went through but its
+      // answer was lost. Wait for that plan instead of reporting the limit.
+      const pendingId = pendingPlanId(e);
+      if (pendingId) {
+        router.push({ pathname: '/plan/planning', params: { id: pendingId } });
+        return;
+      }
       setSubmitError(planErrorMessage(e));
     } finally {
       setBusy(false);
@@ -74,7 +84,10 @@ export default function CookScreen() {
   return (
     <FlowScreen
       step={4}
-      onBack={() => router.back()}
+      // Leaving while the plan is being sent would drop the answer, so back waits for it.
+      onBack={() => {
+        if (!busy) router.back();
+      }}
       title="How you cook"
       subtitle="We picked sensible defaults. Change anything that’s off."
       footer={
@@ -236,6 +249,12 @@ const KEEP_FOCUS_ON_SUBMIT_WEB = (Platform.OS === 'web' ? { blurOnSubmit: false 
 
 function capitalize(s: string) {
   return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function pendingPlanId(e: unknown): string | null {
+  if (!(e instanceof ApiError) || e.status !== 429) return null;
+  const id = (e.body as { detail?: { pending_plan_id?: unknown } } | undefined)?.detail?.pending_plan_id;
+  return typeof id === 'string' && id ? id : null;
 }
 
 function planErrorMessage(e: unknown): string {

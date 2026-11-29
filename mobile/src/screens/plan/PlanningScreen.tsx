@@ -13,6 +13,9 @@ import { colors, fonts } from '../../theme';
 const mascot = require('../../../assets/mascot.png');
 
 export const POLL_INTERVAL_MS = 2000;
+// A poll that hasn't answered by then is cut off and counts as a failed one, so a stalled
+// request can't leave the screen spinning with no way out.
+const POLL_TIMEOUT_MS = 15_000;
 // Polls that fail in a row (network, 5xx) before the screen says so. One blip is ignored.
 const MAX_FAILED_POLLS = 5;
 // Generation usually takes 20 to 60 seconds; past this, say it's slow but keep waiting.
@@ -38,12 +41,16 @@ export default function PlanningScreen() {
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let inFlight: AbortController | undefined;
     let failures = 0;
 
     // Each poll waits for the last one to answer, so slow responses never pile up.
     const poll = async () => {
+      const controller = new AbortController();
+      inFlight = controller;
+      const deadline = setTimeout(() => controller.abort(), POLL_TIMEOUT_MS);
       try {
-        const plan = await getPlan(planId);
+        const plan = await getPlan(planId, controller.signal);
         if (!active) return;
         failures = 0;
         if (plan.status === 'ready') {
@@ -65,6 +72,8 @@ export default function PlanningScreen() {
           setState({ kind: 'unreachable' });
           return;
         }
+      } finally {
+        clearTimeout(deadline);
       }
       if (Date.now() - startedAt.current > SLOW_AFTER_MS) setSlow(true);
       timer = setTimeout(poll, POLL_INTERVAL_MS);
@@ -75,6 +84,7 @@ export default function PlanningScreen() {
     return () => {
       active = false;
       if (timer) clearTimeout(timer);
+      inFlight?.abort();
     };
   }, [planId, attempt]);
 
