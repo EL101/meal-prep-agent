@@ -23,13 +23,15 @@ GitHub Actions (`.github/workflows/ci.yml`) runs backend lint + tests and the mo
 
 One-time Railway setup:
 1. Create a Railway project with a service for the backend and add a Postgres database. Set the service's `DATABASE_URL` to the Postgres URL with the `postgresql+asyncpg://` scheme.
+   - CI uploads only the `backend/` folder (`railway up` runs from inside it), so leave the service's **Root Directory** empty. Railway finds `backend/Dockerfile` at the top of the upload and builds it.
+   - Under **Deploy**, set **Healthcheck Path** to `/health` and the restart policy to **On Failure**. These are set in Railway, not in a config file.
 2. In the Railway project settings, create a **project token**.
 3. In GitHub → Settings → Secrets and variables → Actions, add the secret `RAILWAY_TOKEN` (the token) and the variable `RAILWAY_SERVICE` (the service name).
 
 Plan generation (one time):
 1. Set `ANTHROPIC_API_KEY` on the backend service, and `USDA_API_KEY` ([free key](https://fdc.nal.usda.gov/api-key-signup)) for USDA nutrition. Without the USDA key, nutrition comes from Claude's estimates.
 2. Add a Redis database to the Railway project, and set `REDIS_URL` on the backend service to its URL.
-3. Add a second service from the same repo for the worker, with root directory `backend` and config-as-code path `/backend/railway.worker.toml` (it runs `arq app.worker.WorkerSettings` and has no health check). Give it the same `DATABASE_URL`, `REDIS_URL`, `ANTHROPIC_API_KEY` and `USDA_API_KEY`.
+3. Add a second, empty service for the worker. Leave its **Root Directory** empty like the API's. Under **Deploy**, set **Custom Start Command** to `arq app.worker.WorkerSettings`, leave **Healthcheck Path** empty (the worker serves no HTTP), and set the restart policy to **On Failure**. It builds the same image as the API. Give it the same `DATABASE_URL`, `REDIS_URL`, `ANTHROPIC_API_KEY` and `USDA_API_KEY`.
 4. Add the GitHub Actions variable `RAILWAY_WORKER_SERVICE` (the worker's service name) so pushes to `main` deploy it too.
 
 Until `REDIS_URL` is set, the API runs plan jobs in its own process. That works, but a deploy or restart mid-plan loses the job and leaves the plan pending.
