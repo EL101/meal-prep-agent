@@ -34,6 +34,10 @@ async def create_plan(
     """Start making a plan. It comes back pending; poll `GET /plans/{id}` until it's ready."""
     try:
         plan = await plan_service.request_plan(session, user, settings, queue, body)
+    except plan_service.ScanNotUsableError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "A kitchen scan in this plan wasn't found."
+        ) from None
     except plan_service.QuotaExceededError as e:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,

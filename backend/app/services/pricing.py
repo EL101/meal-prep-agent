@@ -1,7 +1,8 @@
 """Grocery prices: BLS average prices, with Claude's estimate for anything BLS doesn't cover.
 
 Prices are per whole package (a 2 lb bag of rice), since that's what the receipt shows.
-Kroger and receipt prices come in later PRs and will take precedence over these.
+Receipt prices (from kitchen scans) and Kroger shelf prices take precedence over these; see
+`PlanGenerator._store_packages`.
 
 `app/data/bls_prices.json` is the catalog: which BLS series each item maps to and its package
 size. Its prices are only a seed. The live prices come from the BLS API, refreshed daily into
@@ -10,12 +11,13 @@ the `grocery_prices` table (see `price_refresh`), and override the seed wherever
 
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib import resources
 
 from app.models.grocery_item import GroceryCategory, PriceSource
+from app.services.recipe_checks import words
 
 
 @dataclass(frozen=True)
@@ -94,3 +96,42 @@ def package_for(
         source=PriceSource.ESTIMATE,
         category=category,
     )
+
+
+@dataclass(frozen=True)
+class ReceiptPrice:
+    """What one package cost on the user's receipt."""
+
+    grams: int
+    price_cents: int
+    label: str
+
+
+def receipt_prices(items: Iterable[Mapping]) -> dict[str, ReceiptPrice]:
+    """Receipt lines from scans, keyed by `name_key`, for lines with a price and a weight.
+
+    A line that paid for several packages is split into the price of one. When the same food
+    is on two receipts, the later one wins.
+    """
+    prices: dict[str, ReceiptPrice] = {}
+    for item in items:
+        cents = item.get("price_cents")
+        grams = item.get("package_grams")
+        if item.get("source") != PriceSource.RECEIPT or not cents or not grams:
+            continue
+        count = item.get("package_count") or 1
+        unit = (item.get("unit") or "").strip()
+        prices[name_key(item.get("name", ""))] = ReceiptPrice(
+            grams=max(1, round(grams)),
+            price_cents=max(1, math.ceil(cents / count)),
+            label=(unit if unit and not unit[0].isdigit() and count == 1 else f"{round(grams)} g")[
+                :32
+            ],
+        )
+    prices.pop("", None)
+    return prices
+
+
+def name_key(name: str) -> str:
+    """How ingredient, kitchen item and receipt names are matched: singular words, in order."""
+    return " ".join(words(name))

@@ -104,7 +104,10 @@ class PlanInputs(BaseModel):
 
 
 class PlanRequest(PlanInputs):
+    # What's already in the kitchen: the items the user confirmed on A2.
     inventory: list[InventoryItem] = Field(default_factory=list, max_length=200)
+    # The A1 scans those items came from, so the plan can use their receipt prices.
+    scan_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5)
     # The user's IANA time zone, e.g. "America/New_York". Sets which week the plan is for.
     tz: TimeZone
 

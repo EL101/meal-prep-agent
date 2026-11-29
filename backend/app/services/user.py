@@ -1,11 +1,17 @@
+import logging
+
 import httpx
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.models.user import User
+from app.repositories.inventory_scan import InventoryScanRepository
 from app.repositories.user import UserRepository
 from app.services.auth import TokenClaims
+from app.services.photo_storage import PhotoStorage, StorageError, SupabasePhotoStorage
+
+logger = logging.getLogger(__name__)
 
 
 class AccountDeletionError(Exception):
@@ -28,8 +34,10 @@ async def get_or_create_user(session: AsyncSession, claims: TokenClaims) -> User
     return user
 
 
-async def delete_user(session: AsyncSession, user: User, settings: Settings) -> None:
-    """Delete the user's data here, then their Supabase account.
+async def delete_user(
+    session: AsyncSession, user: User, settings: Settings, storage: PhotoStorage | None = None
+) -> None:
+    """Delete the user's data here and their kitchen photos, then their Supabase account.
 
     Local data goes first so it can never outlive the account. If the Supabase call then
     fails (or times out), the account may still exist; if so, the user can sign in and retry.
@@ -37,8 +45,15 @@ async def delete_user(session: AsyncSession, user: User, settings: Settings) -> 
     if not settings.supabase_secret_key:
         raise RuntimeError("SUPABASE_SECRET_KEY is not set")
     user_id = user.id
+    photo_paths = await InventoryScanRepository(session).photo_paths_for_user(user_id)
     await UserRepository(session).delete(user)
     await session.commit()
+    if photo_paths:
+        try:
+            await (storage or SupabasePhotoStorage(settings)).delete(photo_paths)
+        except StorageError:
+            # The rows pointing at them are gone; log the paths so they can be removed by hand.
+            logger.exception("couldn't delete %d photos of user %s", len(photo_paths), user_id)
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.delete(

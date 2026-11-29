@@ -9,9 +9,11 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
+from app.models.inventory_scan import ScanStatus
 from app.models.meal_plan import MealPlan, PlanStatus
 from app.models.planned_meal import PlannedMeal
 from app.models.user import User
+from app.repositories.inventory_scan import InventoryScanRepository
 from app.repositories.meal_plan import MealPlanRepository, PlannedMealRepository
 from app.repositories.user import UserRepository
 from app.schemas.plan import PlanInputs, PlanRequest
@@ -23,6 +25,10 @@ logger = logging.getLogger(__name__)
 
 class PlanNotFoundError(Exception):
     pass
+
+
+class ScanNotUsableError(Exception):
+    """A scan in the request isn't this user's, or hasn't finished reading."""
 
 
 class PlanNotReadyError(Exception):
@@ -100,6 +106,12 @@ async def request_plan(
     plan counts against the quota; a failed one doesn't.
     """
     now = now or datetime.now(UTC)
+    if request.scan_ids:
+        scans = await InventoryScanRepository(session).many_for_user(request.scan_ids, user.id)
+        if len(scans) != len(set(request.scan_ids)) or any(
+            s.status != ScanStatus.READY for s in scans
+        ):
+            raise ScanNotUsableError
     # Hold the user's row so two requests at once can't both pass the quota check.
     await UserRepository(session).lock(user.id)
     quota = await get_quota(session, user, settings, request.tz, now)

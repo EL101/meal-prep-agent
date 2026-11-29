@@ -9,6 +9,8 @@ from app.config import Settings, get_settings
 from app.db import get_session
 from app.models.user import User
 from app.services.auth import InvalidTokenError, SupabaseTokenVerifier
+from app.services.kroger import KrogerClient, kroger_client
+from app.services.photo_storage import PhotoStorage, StorageError, SupabasePhotoStorage
 from app.services.plan_jobs import PlanJobQueue, plan_job_queue
 from app.services.user import get_or_create_user
 
@@ -57,3 +59,22 @@ def get_plan_queue() -> PlanJobQueue:
 
 
 PlanQueueDep = Annotated[PlanJobQueue, Depends(get_plan_queue)]
+
+
+def get_photo_storage() -> PhotoStorage:
+    try:
+        return SupabasePhotoStorage(get_settings())
+    except StorageError:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Photo scanning isn't set up on this server."
+        ) from None
+
+
+PhotoStorageDep = Annotated[PhotoStorage, Depends(get_photo_storage)]
+
+
+def get_kroger() -> KrogerClient | None:
+    return kroger_client(get_settings())
+
+
+KrogerDep = Annotated[KrogerClient | None, Depends(get_kroger)]
