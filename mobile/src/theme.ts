@@ -25,7 +25,7 @@ export const colors = {
   sand: '#F6EADA',
 } as const;
 
-// Font family names match the keys loaded with useFonts in App.tsx.
+// Font family names match the keys loaded with useFonts in src/app/_layout.tsx.
 export const fonts = {
   regular: 'DMSans_400Regular',
   semiBold: 'DMSans_600SemiBold',

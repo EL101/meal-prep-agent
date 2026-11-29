@@ -1,23 +1,20 @@
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { router } from 'expo-router';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import FlowScreen, { FlowButton } from '../../components/FlowScreen';
 import { CameraIcon, ReceiptIcon, WalletIcon } from '../../components/Icons';
-import type { PlanFlowParamList } from '../../navigation/types';
 import { colors, fonts } from '../../theme';
-
-type Props = NativeStackScreenProps<PlanFlowParamList, 'Kitchen'>;
 
 // A1. Receipt and fridge scanning (A1, A2) come in a later release, so for now the only way in
 // is "Skip, plan from a budget", which goes straight to A3.
-export default function KitchenScreen({ navigation }: Props) {
-  const skip = () => navigation.navigate('Budget');
+export default function KitchenScreen() {
+  const skip = () => router.push('/plan/budget');
 
   return (
     <FlowScreen
       step={1}
-      onBack={() => navigation.getParent()?.goBack()}
+      onBack={() => (router.canGoBack() ? router.back() : router.replace('/'))}
       title="What’s in your kitchen?"
       subtitle="We’ll plan using your existing groceries."
       footer={<FlowButton label="Next" onPress={skip} />}

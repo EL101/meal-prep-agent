@@ -1,5 +1,5 @@
 import type { Session } from '@supabase/supabase-js';
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 
 import { supabase } from '../lib/supabase';
 
@@ -20,4 +20,14 @@ export function useSession() {
   }, []);
 
   return { session, loading };
+}
+
+/** The signed-in session, provided by the root layout once it has loaded. */
+export const SessionContext = createContext<Session | null>(null);
+
+/** The current session. Only call this under the signed-in routes, where it's never null. */
+export function useSignedInSession(): Session {
+  const session = useContext(SessionContext);
+  if (!session) throw new Error('useSignedInSession must be used on a signed-in route');
+  return session;
 }

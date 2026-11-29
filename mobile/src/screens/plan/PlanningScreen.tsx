@@ -1,5 +1,4 @@
-import { usePreventRemove } from '@react-navigation/native';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,14 +6,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FlowButton } from '../../components/FlowScreen';
 import { ApiError } from '../../lib/api';
 import { getPlan, type Plan } from '../../lib/plans';
-import type { PlanFlowParamList } from '../../navigation/types';
 import { centsToDollarText, formatNumber, parseMoney } from '../../plan/draft';
 import { usePlanDraft } from '../../plan/usePlanDraft';
 import { colors, fonts } from '../../theme';
 
 const mascot = require('../../../assets/mascot.png');
-
-type Props = NativeStackScreenProps<PlanFlowParamList, 'Planning'>;
 
 export const POLL_INTERVAL_MS = 2000;
 // Polls that fail in a row (network, 5xx) before the screen says so. One blip is ignored.
@@ -28,9 +24,9 @@ type State =
   | { kind: 'failed'; message: string }
   | { kind: 'unreachable' };
 
-// "Planning your week": polls GET /plans/{id} every 2 seconds until the plan is ready or failed.
-export default function PlanningScreen({ navigation, route }: Props) {
-  const { planId } = route.params;
+// "Planning your week" (/plan/planning?id=…): polls GET /plans/{id} every 2 seconds until the plan is ready or failed.
+export default function PlanningScreen() {
+  const planId = String(useLocalSearchParams<{ id: string }>().id ?? '');
   const { draft } = usePlanDraft();
   const insets = useSafeAreaInsets();
   const [state, setState] = useState<State>({ kind: 'pending' });
@@ -86,7 +82,8 @@ export default function PlanningScreen({ navigation, route }: Props) {
   // (this week's plan is taken), so hold the screen until there's an answer.
   usePreventRemove(state.kind === 'pending', () => {});
 
-  const close = useCallback(() => navigation.getParent()?.goBack(), [navigation]);
+  // Leaves the plan flow for home.
+  const close = useCallback(() => router.dismissTo('/'), []);
 
   const budgetDollars = parseMoney(draft.budget);
 
@@ -126,7 +123,7 @@ export default function PlanningScreen({ navigation, route }: Props) {
           <Text style={styles.subtitle}>{state.message}</Text>
           <View style={styles.spacer} />
           <View style={styles.actions}>
-            <FlowButton label="Change my answers" onPress={() => navigation.goBack()} />
+            <FlowButton label="Change my answers" onPress={() => router.back()} />
             <FlowButton variant="text" label="Back to home" onPress={close} />
           </View>
         </>

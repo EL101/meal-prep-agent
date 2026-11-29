@@ -1,19 +1,16 @@
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { StepButton } from '../../components/Controls';
 import FlowScreen, { FlowButton, FlowLoading } from '../../components/FlowScreen';
 import { StoreIcon } from '../../components/Icons';
-import type { PlanFlowParamList } from '../../navigation/types';
 import { budgetErrors, LIMITS, parseMoney, proteinShare } from '../../plan/draft';
 import { usePlanDraft } from '../../plan/usePlanDraft';
 import { colors, fonts } from '../../theme';
 
-type Props = NativeStackScreenProps<PlanFlowParamList, 'Budget'>;
-
 // A3: weekly budget, store, and daily calorie and protein goals.
-export default function BudgetScreen({ navigation }: Props) {
+export default function BudgetScreen() {
   const { draft, dispatch } = usePlanDraft();
   // Errors show once Next has been tried, not while typing the first time.
   const [showErrors, setShowErrors] = useState(false);
@@ -30,13 +27,13 @@ export default function BudgetScreen({ navigation }: Props) {
       setShowErrors(true);
       return;
     }
-    navigation.navigate('Cook');
+    router.push('/plan/cook');
   };
 
   return (
     <FlowScreen
       step={3}
-      onBack={() => navigation.goBack()}
+      onBack={() => router.back()}
       title="Budget and goals"
       subtitle="Your budget is for new groceries, on top of what’s in your kitchen."
       footer={<FlowButton label="Next" onPress={next} />}

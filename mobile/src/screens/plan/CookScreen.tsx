@@ -1,5 +1,5 @@
 import Slider from '@react-native-community/slider';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -8,7 +8,6 @@ import FlowScreen, { FlowButton, FlowLoading } from '../../components/FlowScreen
 import { ApiError } from '../../lib/api';
 import { config } from '../../lib/config';
 import { createPlan, deviceTimeZone } from '../../lib/plans';
-import type { PlanFlowParamList } from '../../navigation/types';
 import {
   budgetErrors,
   cookDaysSummary,
@@ -22,8 +21,6 @@ import {
 import { usePlanDraft } from '../../plan/usePlanDraft';
 import { colors, fonts } from '../../theme';
 
-type Props = NativeStackScreenProps<PlanFlowParamList, 'Cook'>;
-
 const SLIDER_LABEL_WIDTH = 56;
 const SLIDER_LABELS = [
   { minutes: 15, text: '15 min' },
@@ -34,7 +31,7 @@ const SLIDER_LABELS = [
 
 // A4: cook days, meals per day, time per session, equipment, preferences, never include.
 // "Plan my week" starts the plan and moves on to the planning screen.
-export default function CookScreen({ navigation }: Props) {
+export default function CookScreen() {
   const { draft, dispatch } = usePlanDraft();
   const [showErrors, setShowErrors] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -59,14 +56,14 @@ export default function CookScreen({ navigation }: Props) {
     }
     // A3 checks its own answers before Next, but a back-and-forth edit could still leave one off.
     if (Object.keys(budgetErrors(draft)).length > 0) {
-      navigation.navigate('Budget');
+      router.navigate('/plan/budget');
       return;
     }
     setBusy(true);
     setSubmitError(null);
     try {
       const plan = await createPlan(toPlanRequest(draft, deviceTimeZone()));
-      navigation.navigate('Planning', { planId: plan.id });
+      router.push({ pathname: '/plan/planning', params: { id: plan.id } });
     } catch (e) {
       setSubmitError(planErrorMessage(e));
     } finally {
@@ -77,7 +74,7 @@ export default function CookScreen({ navigation }: Props) {
   return (
     <FlowScreen
       step={4}
-      onBack={() => navigation.goBack()}
+      onBack={() => router.back()}
       title="How you cook"
       subtitle="We picked sensible defaults. Change anything that’s off."
       footer={

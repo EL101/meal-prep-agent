@@ -1,4 +1,4 @@
-// Each sign-in method ends with a Supabase session. App.tsx listens for it and then calls the
+// Each sign-in method ends with a Supabase session. The root layout (src/app/_layout.tsx) listens for it and then calls the
 // backend's /me, which verifies the token and creates the user row on first sign-in.
 
 import * as AppleAuthentication from 'expo-apple-authentication';
