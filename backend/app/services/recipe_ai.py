@@ -109,6 +109,8 @@ class RecipeBrief:
     staples_on_hand: bool = True
     # Why earlier drafts were sent back, newest last.
     feedback: list[str] = field(default_factory=list)
+    # Dishes kept from locked meals on a re-plan. Claude writes only the others.
+    kept_dishes: list[str] = field(default_factory=list)
 
 
 class RecipeDrafter(Protocol):
@@ -179,6 +181,12 @@ def _brief_prompt(brief: RecipeBrief) -> str:
         ),
         "BLS price list (key: name):\n" + "\n".join(brief.bls_catalog),
     ]
+    if brief.kept_dishes:
+        lines.append(
+            "These dishes are already in the plan and stay as they are. Don't write them "
+            "again, and pick different dishes so the week has variety: "
+            + ", ".join(brief.kept_dishes)
+        )
     if brief.feedback:
         lines.append(
             "Earlier drafts were sent back. Fix these:\n"

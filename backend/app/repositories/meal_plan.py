@@ -51,6 +51,31 @@ class MealPlanRepository(BaseRepository[MealPlan]):
         )
         return result.scalar_one_or_none()
 
+    async def pending_for_week(self, user_id: uuid.UUID, week_start: date) -> MealPlan | None:
+        """The user's pending plan for the week starting `week_start`, if any."""
+        result = await self.session.execute(
+            select(MealPlan)
+            .where(
+                MealPlan.user_id == user_id,
+                MealPlan.week_start == week_start,
+                MealPlan.status == PlanStatus.PENDING,
+            )
+            .order_by(MealPlan.created_at.desc(), MealPlan.id.desc())
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
+    async def ready_plans(self, user_id: uuid.UUID, limit: int = 10) -> list[MealPlan]:
+        """The user's newest ready plans with their children, newest first."""
+        result = await self.session.execute(
+            select(MealPlan)
+            .where(MealPlan.user_id == user_id, MealPlan.status == PlanStatus.READY)
+            .options(*_WITH_CHILDREN)
+            .order_by(MealPlan.created_at.desc(), MealPlan.id.desc())
+            .limit(limit)
+        )
+        return list(result.scalars())
+
     async def count_for_week(self, user_id: uuid.UUID, week_start: date) -> int:
         """The user's plans for the week starting `week_start`, not counting failed ones."""
         result = await self.session.execute(

@@ -6,7 +6,7 @@ Calories and protein are soft: no penalty while the week averages within ±10% o
 and each day within ±20%, and a penalty that grows with the distance outside those bands.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 from ortools.sat.python import cp_model
@@ -60,6 +60,8 @@ class SolverInput:
     daily_kcal: int
     daily_protein_g: int
     budget_cap_cents: int
+    # Slot index -> recipe index, for locked meals that must keep their dish.
+    pinned: dict[int, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -123,6 +125,11 @@ def solve(data: SolverInput) -> SolverResult | None:
             model.add(portion[s, r] >= MIN_PORTION_Q).only_enforce_if(choose[s, r])
             model.add(portion[s, r] == 0).only_enforce_if(~choose[s, r])
         model.add_exactly_one(choose[s, r] for r in options)
+        pin = data.pinned.get(s)
+        if pin is not None:
+            if (s, pin) not in choose:
+                return None
+            model.add(choose[s, pin] == 1)
 
     # Every dish cooked is eaten at least once.
     servings_q: dict[int, cp_model.LinearExpr] = {}

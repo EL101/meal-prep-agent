@@ -45,6 +45,14 @@ export type PlanRequest = PlanInputs & {
 
 export type PlanStatus = 'pending' | 'ready' | 'failed';
 
+/** One ingredient of a saved recipe, in raw grams. */
+export type RecipeIngredient = {
+  name: string;
+  grams_per_serving: number;
+  /** For the whole batch. */
+  grams: number;
+};
+
 export type Recipe = {
   id: string;
   name: string;
@@ -54,7 +62,7 @@ export type Recipe = {
   protein_g_per_serving: number;
   active_minutes: number;
   needs_freezing: boolean;
-  ingredients: Record<string, unknown>[];
+  ingredients: RecipeIngredient[];
   steps: string[];
 };
 
@@ -90,6 +98,10 @@ export type Plan = {
   error: string | null;
   notes: string[];
   created_at: string;
+  /** The store the grocery prices are for. */
+  store_name: string | null;
+  /** The plan this one re-planned, if any. */
+  replan_of_id: string | null;
   recipes: Recipe[];
   meals: PlannedMeal[];
   grocery_items: GroceryItem[];
@@ -108,6 +120,34 @@ export const createPlan = (body: PlanRequest) =>
 
 export const getPlan = (id: string, signal?: AbortSignal) =>
   apiFetch<Plan>(`/plans/${encodeURIComponent(id)}`, { signal });
+
+/** The latest ready plan whose week hasn't ended. 404 (ApiError) when there's none. */
+export const getCurrentPlan = (tz: string) =>
+  apiFetch<Plan>(`/plans/current?tz=${encodeURIComponent(tz)}`);
+
+export type Quota = {
+  used: number;
+  /** Null for accounts with no weekly limit, which can also re-plan. */
+  limit: number | null;
+  remaining: number | null;
+  /** When the next week's plan opens. */
+  resets_at: string;
+};
+
+export const getQuota = (tz: string) => apiFetch<Quota>(`/plans/quota?tz=${encodeURIComponent(tz)}`);
+
+export const setMealLocked = (planId: string, mealId: string, locked: boolean) =>
+  apiFetch<PlannedMeal>(`/plans/${encodeURIComponent(planId)}/meals/${encodeURIComponent(mealId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ locked }),
+  });
+
+/** A new plan for the same week that keeps the locked meals (unlimited accounts). Comes back pending. */
+export const replanPlan = (planId: string, tz: string) =>
+  apiFetch<Plan>(`/plans/${encodeURIComponent(planId)}/replan`, {
+    method: 'POST',
+    body: JSON.stringify({ tz }),
+  });
 
 /** The device's IANA time zone, or UTC if the runtime can't say. */
 export function deviceTimeZone(): string {

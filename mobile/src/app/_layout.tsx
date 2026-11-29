@@ -8,6 +8,7 @@ import { StatusBar } from 'expo-status-bar';
 import { View } from 'react-native';
 
 import { SessionContext, useSession } from '../auth/useSession';
+import { CurrentPlanProvider } from '../plan/useCurrentPlan';
 import { colors } from '../theme';
 
 // The root stack. Signed-in and signed-out routes are guarded on the Supabase session, so
@@ -31,9 +32,11 @@ export default function RootLayout() {
 
   return (
     <SessionContext.Provider value={session}>
+      <CurrentPlanProvider key={session?.user.id ?? 'signed-out'} userId={session?.user.id ?? null}>
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.cream } }}>
         <Stack.Protected guard={signedIn} redirectTo="/sign-in">
-          <Stack.Screen name="index" />
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="recipe/[id]" />
           <Stack.Screen name="plan" />
         </Stack.Protected>
         <Stack.Protected guard={!signedIn} redirectTo="/">
@@ -42,6 +45,7 @@ export default function RootLayout() {
         </Stack.Protected>
         <Stack.Screen name="auth/callback" />
       </Stack>
+      </CurrentPlanProvider>
       <StatusBar style="dark" />
     </SessionContext.Provider>
   );

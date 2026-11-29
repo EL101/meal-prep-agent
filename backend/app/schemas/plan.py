@@ -162,6 +162,10 @@ class PlanRead(BaseModel):
     error: str | None
     notes: list[str]
     created_at: datetime
+    # The store the grocery prices are for.
+    store_name: str | None
+    # The plan this one re-planned, if any.
+    replan_of_id: uuid.UUID | None
     recipes: list[RecipeRead]
     meals: list[PlannedMealRead]
     grocery_items: list[GroceryItemRead]
@@ -171,6 +175,10 @@ class PlanDefaults(BaseModel):
     """Prefill for A3 and A4. `inputs` is None until the user's first plan."""
 
     inputs: PlanInputs | None
+
+
+class ReplanRequest(BaseModel):
+    tz: TimeZone
 
 
 class MealLockUpdate(BaseModel):
