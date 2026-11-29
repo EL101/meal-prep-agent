@@ -1,5 +1,5 @@
 import Slider from '@react-native-community/slider';
-import { router } from 'expo-router';
+import { router, usePreventRemove } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -41,6 +41,9 @@ export default function CookScreen() {
 
   // An error from the last try may not apply once an answer changes.
   useEffect(() => setSubmitError(null), [draft]);
+  // Leaving while the plan is being sent would drop its answer, so system back (Android) and
+  // the swipe-back gesture (iOS) wait for it too, like the on-screen back button.
+  usePreventRemove(busy, () => {});
 
   if (draft.status === 'loading') return <FlowLoading />;
 
