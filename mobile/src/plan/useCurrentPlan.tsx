@@ -93,9 +93,13 @@ export function CurrentPlanProvider({ userId, children }: { userId: string | nul
     [state],
   );
 
+  // Stable across renders: the tabs layout runs it from useFocusEffect, so a new function on
+  // every state change would re-run the effect, reload, change state, and loop forever.
+  const refresh = useCallback(() => void reload(), [reload]);
+
   const value = useMemo(
-    () => ({ state, quota, reload: () => void reload(), toggleLock, lockError }),
-    [state, quota, reload, toggleLock, lockError],
+    () => ({ state, quota, reload: refresh, toggleLock, lockError }),
+    [state, quota, refresh, toggleLock, lockError],
   );
   return <CurrentPlanContext.Provider value={value}>{children}</CurrentPlanContext.Provider>;
 }
