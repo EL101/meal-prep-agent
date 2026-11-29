@@ -14,9 +14,18 @@ export const colors = {
   black: '#1F1410',
   blackPressed: '#3A2A22',
   whitePressed: '#F5EDE1',
+  // Plan flow surfaces, from the Plan flow designs (direction A).
+  cardBorder: '#EFE2CC',
+  track: '#EADBC4',
+  checkBorder: '#D9C6A8',
+  tomatoTint: '#FDE3DA',
+  tomatoTintText: '#9E1E15',
+  orangeTint: '#FDE7CF',
+  orangeTintText: '#9A4A0B',
+  sand: '#F6EADA',
 } as const;
 
-// Font family names match the keys loaded with useFonts in App.tsx.
+// Font family names match the keys loaded with useFonts in src/app/_layout.tsx.
 export const fonts = {
   regular: 'DMSans_400Regular',
   semiBold: 'DMSans_600SemiBold',

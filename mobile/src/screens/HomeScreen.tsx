@@ -9,11 +9,13 @@ type Props = {
   /** Set when the backend couldn't be reached or rejected the token. */
   error?: string | null;
   onRetry: () => void;
+  /** Opens the plan flow. */
+  onPlan: () => void;
   onSignOut: () => void;
 };
 
-// Placeholder for the signed-in app until the meal-plan screens exist.
-export default function HomeScreen({ me, error, onRetry, onSignOut }: Props) {
+// Placeholder home for the signed-in app until the week view (A5) exists.
+export default function HomeScreen({ me, error, onRetry, onPlan, onSignOut }: Props) {
   const insets = useSafeAreaInsets();
 
   return (
@@ -25,6 +27,17 @@ export default function HomeScreen({ me, error, onRetry, onSignOut }: Props) {
               You’re in
             </Text>
             <Text style={styles.subtitle}>Signed in as {me.email ?? 'your account'}.</Text>
+            <Pressable
+              onPress={onPlan}
+              style={({ pressed }) => [
+                styles.button,
+                styles.primary,
+                { backgroundColor: pressed ? colors.tomatoPressed : colors.tomatoDeep },
+              ]}
+              accessibilityRole="button"
+            >
+              <Text style={[styles.buttonText, { color: colors.white }]}>Plan my week</Text>
+            </Pressable>
           </>
         ) : error ? (
           <>
@@ -93,6 +106,11 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  primary: {
+    marginTop: 28,
+    alignSelf: 'stretch',
+    borderWidth: 0,
   },
   buttonText: {
     fontFamily: fonts.semiBold,

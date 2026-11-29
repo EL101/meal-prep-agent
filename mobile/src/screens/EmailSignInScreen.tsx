@@ -25,7 +25,7 @@ const MAX_CODE_LENGTH = 10;
 const looksLikeEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
 
 // Two steps: send a one-time code to the address, then enter it. Signing in with a new address
-// creates the account. On success App.tsx sees the new session and moves on.
+// creates the account. On success the root layout sees the new session and moves on.
 export default function EmailSignInScreen({ onBack }: Props) {
   const insets = useSafeAreaInsets();
   const [step, setStep] = useState<'email' | 'code'>('email');

@@ -36,7 +36,11 @@ async def create_plan(
     except plan_service.QuotaExceededError as e:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
-            {"message": "You've used this week's plan.", "resets_at": e.resets_at.isoformat()},
+            {
+                "message": "You've used this week's plan.",
+                "resets_at": e.resets_at.isoformat(),
+                "pending_plan_id": str(e.pending_plan_id) if e.pending_plan_id else None,
+            },
         ) from None
     return PlanRead.model_validate(plan)
 
