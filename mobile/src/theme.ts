@@ -23,6 +23,9 @@ export const colors = {
   orangeTint: '#FDE7CF',
   orangeTintText: '#9A4A0B',
   sand: '#F6EADA',
+  // Week view and tab bar, from the A5 and A6 designs.
+  lockOff: '#9C8A7E',
+  tabBar: '#FFFBF4',
 } as const;
 
 // Font family names match the keys loaded with useFonts in src/app/_layout.tsx.

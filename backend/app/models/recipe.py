@@ -33,5 +33,8 @@ class Recipe(Base):
     # [{"name": ..., "quantity": ..., "unit": ...}]
     ingredients: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     steps: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # The recipe as Claude drafted it (a DraftRecipe), so a re-plan can keep it when one of
+    # its meals is locked. None on plans made before re-plans existed.
+    draft: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
     plan: Mapped["MealPlan"] = relationship(back_populates="recipes")

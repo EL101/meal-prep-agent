@@ -11,6 +11,7 @@ from app.schemas.plan import (
     PlanRead,
     PlanRequest,
     QuotaRead,
+    ReplanRequest,
     TimeZone,
 )
 from app.services import plan as plan_service
@@ -61,9 +62,17 @@ async def read_defaults(user: CurrentUserDep, session: SessionDep) -> PlanDefaul
 
 
 @router.get("/current", response_model=PlanRead)
-async def read_current_plan(user: CurrentUserDep, session: SessionDep) -> PlanRead:
+async def read_current_plan(
+    user: CurrentUserDep,
+    session: SessionDep,
+    tz: Annotated[
+        TimeZone | None,
+        Query(description="With the user's time zone, a plan that has ended isn't current"),
+    ] = None,
+) -> PlanRead:
+    """The latest ready plan; 404 when there's none (or, with `tz`, none still running)."""
     try:
-        return PlanRead.model_validate(await plan_service.current_plan(session, user))
+        return PlanRead.model_validate(await plan_service.current_plan(session, user, tz))
     except plan_service.PlanNotFoundError:
         raise _NOT_FOUND from None
 
@@ -89,3 +98,42 @@ async def update_meal(
     except plan_service.PlanNotFoundError:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Meal not found") from None
     return PlannedMealRead.model_validate(meal)
+
+
+@router.post("/{plan_id}/replan", response_model=PlanRead, status_code=status.HTTP_202_ACCEPTED)
+async def replan(
+    plan_id: uuid.UUID,
+    body: ReplanRequest,
+    user: CurrentUserDep,
+    session: SessionDep,
+    settings: SettingsDep,
+    queue: PlanQueueDep,
+) -> PlanRead:
+    """A new plan for the same week that keeps the locked meals. Unlimited accounts only.
+
+    It comes back pending, like `POST /plans`.
+    """
+    try:
+        plan = await plan_service.replan(session, user, settings, queue, plan_id, body.tz)
+    except plan_service.PlanNotFoundError:
+        raise _NOT_FOUND from None
+    except plan_service.PlanNotReadyError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a finished plan can be re-planned.")
+    except plan_service.PlanInProgressError as e:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {
+                "message": "A new plan for this week is already being made.",
+                "pending_plan_id": str(e.pending_plan_id),
+            },
+        ) from None
+    except plan_service.QuotaExceededError as e:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            {
+                "message": "Re-plans aren't included on this account.",
+                "resets_at": e.resets_at.isoformat(),
+                "pending_plan_id": None,
+            },
+        ) from None
+    return PlanRead.model_validate(plan)

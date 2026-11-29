@@ -9,14 +9,18 @@
 6. A plan that doesn't fit goes back to Claude, up to `plan_max_retries` times. After that
    the best plan under budget is saved with a note on the missed goal. A plan is never saved
    over budget, and a never-include hit in the final plan fails the job.
+
+A re-plan keeps the dishes of its locked meals: they go into every draft as they are, Claude
+writes only the rest, and the solver keeps each locked meal on its dish.
 """
 
 import asyncio
 import logging
 import math
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import date
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -69,6 +73,15 @@ class GroceryLine:
     staple: bool = False
 
 
+@dataclass(frozen=True)
+class LockedMeal:
+    """A meal locked on the plan being re-planned. Meals that share a dish share `recipe`."""
+
+    day: date
+    meal_number: int
+    recipe: DraftRecipe
+
+
 @dataclass
 class Candidate:
     """One solved draft."""
@@ -82,6 +95,8 @@ class Candidate:
     within_margin: bool
     goal_miss: float
     missing_dishes: int
+    # (day, meal number) of the meals kept from a locked meal.
+    locked_slots: frozenset[tuple[date, int]] = frozenset()
 
     @property
     def rank(self) -> tuple:
@@ -125,11 +140,16 @@ class PlanGenerator:
         self.refresh_prices = refresh_prices
 
     async def generate(
-        self, request: PlanRequest, week_start, latest_prices: dict[str, int] | None = None
+        self,
+        request: PlanRequest,
+        week_start,
+        latest_prices: dict[str, int] | None = None,
+        locked: Sequence[LockedMeal] = (),
     ) -> tuple[Candidate, list[str]]:
         self.latest_prices = latest_prices or {}
         windows = cook_windows(week_start, request.cook_days)
         counts = unique_dish_counts(windows, request.session_minutes, request.meals_per_day)
+        kept, locked = _kept_dishes(windows, locked)
 
         analysis = await self.drafter.analyze(
             request.restricted_ingredients,
@@ -144,6 +164,8 @@ class PlanGenerator:
         )
         if analysis.dish_count:
             counts = apply_dish_count(windows, counts, analysis.dish_count, request.meals_per_day)
+        # Kept dishes count toward their window's dishes; Claude writes the rest.
+        counts = [max(c, len(k)) for c, k in zip(counts, kept, strict=True)]
         # Only credit what the user said is in their kitchen, whatever Claude returned.
         given = {" ".join(words(i.name)) for i in request.inventory}
         analysis = analysis.model_copy(
@@ -155,9 +177,14 @@ class PlanGenerator:
         brief = RecipeBrief(
             sessions=[
                 CookSessionBrief(
-                    w.cook_day, w.days, c, len(w.days) * request.meals_per_day, w.needs_freezing
+                    w.cook_day,
+                    w.days,
+                    c - len(k),
+                    len(w.days) * request.meals_per_day,
+                    w.needs_freezing,
                 )
-                for w, c in zip(windows, counts, strict=True)
+                for w, c, k in zip(windows, counts, kept, strict=True)
+                if c > len(k)
             ],
             session_minutes=request.session_minutes,
             equipment=request.equipment,
@@ -170,13 +197,17 @@ class PlanGenerator:
             inventory=[i.name for i in analysis.inventory],
             bls_catalog=bls_catalog(),
             staples_on_hand=analysis.staples_on_hand,
+            kept_dishes=[r.name for k in kept for r in k],
         )
 
         best: Candidate | None = None
         problems: list[str] = []
         for attempt_no in range(1 + max(0, self.settings.plan_max_retries)):
-            drafts = await self.drafter.draft(brief)
-            attempt = await self._try(drafts, request, windows, counts, terms, analysis)
+            # Every dish already kept from locked meals: nothing for Claude to write.
+            drafts = await self.drafter.draft(brief) if brief.sessions else []
+            attempt = await self._try(
+                drafts, request, windows, counts, terms, analysis, kept, locked
+            )
             logger.info(
                 "plan draft %d: fits=%s feedback=%s", attempt_no + 1, attempt.fits, attempt.feedback
             )
@@ -215,10 +246,13 @@ class PlanGenerator:
         counts: list[int],
         terms: list[str],
         analysis: RequestAnalysis,
+        kept_dishes: list[list[DraftRecipe]] | None = None,
+        locked: Sequence[LockedMeal] = (),
     ) -> Attempt:
         feedback: list[str] = []
         by_day = {w.cook_day: i for i, w in enumerate(windows)}
         per_window: list[list[DraftRecipe]] = [[] for _ in windows]
+        kept_dishes = kept_dishes or [[] for _ in windows]
         for recipe in drafts:
             w = by_day.get(recipe.cook_day)
             if w is None:
@@ -239,7 +273,11 @@ class PlanGenerator:
         window_of: list[int] = []
         missing = 0
         for w, (window, wanted) in enumerate(zip(windows, counts, strict=True)):
-            kept, dropped = fit_session_time(per_window[w][:wanted], request.session_minutes)
+            # Kept dishes stay; new ones share what's left of the session's hands-on time.
+            pinned = kept_dishes[w]
+            left = request.session_minutes - sum(r.active_minutes for r in pinned)
+            fitted, dropped = fit_session_time(per_window[w][: wanted - len(pinned)], left)
+            kept = [*pinned, *fitted]
             for r in dropped:
                 feedback.append(
                     f"{window.cook_day:%A}'s dishes take more than {request.session_minutes} "
@@ -287,6 +325,14 @@ class PlanGenerator:
             daily_protein_g=request.daily_protein_g,
             budget_cap_cents=math.floor(request.budget_cents * self.settings.budget_safety_margin),
         )
+        slots = {(slot.day, slot.meal_number): s for s, slot in enumerate(data.slots)}
+        index_of = {id(r): i for i, r in enumerate(recipes)}
+        pins = {
+            slots[(m.day, m.meal_number)]: index_of[id(m.recipe)]
+            for m in locked
+            if (m.day, m.meal_number) in slots and id(m.recipe) in index_of
+        }
+        data = replace(data, pinned=pins)
         within_margin = True
         # CP-SAT runs for up to SOLVE_SECONDS; keep it off the event loop.
         result = await asyncio.to_thread(self.solve, data)
@@ -325,6 +371,7 @@ class PlanGenerator:
             within_margin=within_margin,
             goal_miss=miss,
             missing_dishes=missing,
+            locked_slots=frozenset((data.slots[s].day, data.slots[s].meal_number) for s in pins),
         )
         return Attempt(candidate, feedback, fits=not feedback)
 
@@ -407,15 +454,34 @@ class PlanGenerator:
         return notes
 
 
+def _kept_dishes(
+    windows: list[CookWindow], locked: Sequence[LockedMeal]
+) -> tuple[list[list[DraftRecipe]], list[LockedMeal]]:
+    """The locked meals' dishes by window, and the locked meals that can keep their dish.
+
+    A meal keeps its dish only when the dish's cook day is still the cook day of the window
+    the meal falls in, so its food is cooked before it's eaten.
+    """
+    by_day = {d: w for w, window in enumerate(windows) for d in window.days}
+    kept: list[list[DraftRecipe]] = [[] for _ in windows]
+    usable: list[LockedMeal] = []
+    for meal in locked:
+        w = by_day.get(meal.day)
+        if w is None or windows[w].cook_day != meal.recipe.cook_day:
+            continue
+        if not any(r is meal.recipe for r in kept[w]):
+            kept[w].append(meal.recipe)
+        usable.append(meal)
+    return kept, usable
+
+
 def serving_grams(ing: DraftIngredient) -> int:
     """Whole grams in one serving. The solver, nutrition and the saved recipe all use this."""
     return max(1, round(ing.grams_per_serving))
 
 
 def _with_cap(data: SolverInput, cap: int) -> SolverInput:
-    return SolverInput(
-        data.recipes, data.items, data.slots, data.daily_kcal, data.daily_protein_g, cap
-    )
+    return replace(data, budget_cap_cents=cap)
 
 
 def _fill_plan(plan: MealPlan, best: Candidate, notes: list[str]) -> None:
@@ -445,6 +511,7 @@ def _fill_plan(plan: MealPlan, best: Candidate, notes: list[str]) -> None:
                 for ing in draft.ingredients
             ],
             steps=draft.steps,
+            draft=draft.model_dump(mode="json"),
         )
         for r, draft in enumerate(best.recipes)
     ]
@@ -455,6 +522,7 @@ def _fill_plan(plan: MealPlan, best: Candidate, notes: list[str]) -> None:
             recipe=recipes[m.recipe],
             portion=m.portion,
             freeze=(m.slot.day - best.recipes[m.recipe].cook_day).days >= FRIDGE_DAYS,
+            locked=(m.slot.day, m.slot.meal_number) in best.locked_slots,
         )
         for m in result.meals
     ]
@@ -520,6 +588,33 @@ async def _latest_prices(
     return latest
 
 
+async def _locked_meals(repo: MealPlanRepository, plan: MealPlan) -> tuple[list[LockedMeal], int]:
+    """A re-plan's locked meals from the plan it re-plans, and how many can't be kept.
+
+    Recipes saved before re-plans existed have no draft, so their meals can't be kept.
+    """
+    if plan.replan_of_id is None:
+        return [], 0
+    source = await repo.get_with_children(plan.replan_of_id)
+    if source is None:
+        return [], 0
+    drafts: dict[uuid.UUID, DraftRecipe] = {}
+    locked: list[LockedMeal] = []
+    unkeepable = 0
+    recipes = {r.id: r for r in source.recipes}
+    for meal in source.meals:
+        if not meal.locked:
+            continue
+        recipe = recipes.get(meal.recipe_id)
+        if recipe is None or recipe.draft is None:
+            unkeepable += 1
+            continue
+        if recipe.id not in drafts:
+            drafts[recipe.id] = DraftRecipe.model_validate(recipe.draft)
+        locked.append(LockedMeal(meal.date, meal.meal_number, drafts[recipe.id]))
+    return locked, unkeepable
+
+
 async def generate_plan(
     session: AsyncSession, plan_id: uuid.UUID, generator: PlanGenerator
 ) -> None:
@@ -531,6 +626,7 @@ async def generate_plan(
         return
     request = PlanRequest.model_validate(plan.inputs)
     week_start = plan.week_start
+    locked, unkeepable = await _locked_meals(repo, plan)
     error: str | None = None
     best = notes = None
     try:
@@ -538,7 +634,13 @@ async def generate_plan(
         # slow plan is marked failed below instead of being cancelled and left pending.
         async with asyncio.timeout(generator.settings.plan_deadline_seconds):
             latest_prices = await _latest_prices(session, generator, plan_id)
-            best, notes = await generator.generate(request, week_start, latest_prices)
+            best, notes = await generator.generate(request, week_start, latest_prices, locked)
+            kept = len(best.locked_slots)
+            if kept < len(locked) + unkeepable:
+                notes = [
+                    *notes,
+                    f"{len(locked) + unkeepable - kept} locked meals couldn't be kept this time.",
+                ]
     except PlanGenerationError as e:
         error = str(e)
     except TimeoutError:

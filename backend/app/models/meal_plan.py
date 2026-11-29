@@ -56,6 +56,12 @@ class MealPlan(Base):
         index=True,
     )
 
+    @property
+    def store_name(self) -> str | None:
+        """The store the prices are for, from the request (A6's header)."""
+        store = (self.inputs or {}).get("store") or {}
+        return store.get("name")
+
     recipes: Mapped[list["Recipe"]] = relationship(
         back_populates="plan", cascade="all, delete-orphan", order_by="Recipe.position"
     )

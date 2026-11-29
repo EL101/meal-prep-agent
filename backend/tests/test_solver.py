@@ -108,3 +108,19 @@ def test_every_dish_is_eaten_and_dishes_vary_within_a_day():
 def test_no_protein_goal():
     result = solve(data(daily_protein_g=0))
     assert result is not None and abs(result.avg_kcal - 2100) <= 210
+
+
+def test_pinned_slots_keep_their_dish():
+    # Two dishes in one window; pin the first three meals to the second dish.
+    eggs = SolverRecipe(0, 500, 35, {"chicken": 60, "rice": 50})
+    pins = {0: 1, 1: 1, 2: 1}
+    result = solve(data(recipes=[CHICKEN, eggs], slots=slots(split=None), pinned=pins))
+    assert result is not None
+    by_slot = {(m.slot.day, m.slot.meal_number): m.recipe for m in result.meals}
+    for s in pins:
+        slot = slots(split=None)[s]
+        assert by_slot[(slot.day, slot.meal_number)] == 1
+
+
+def test_a_pin_outside_the_slots_window_has_no_solution():
+    assert solve(data(pinned={0: 1})) is None

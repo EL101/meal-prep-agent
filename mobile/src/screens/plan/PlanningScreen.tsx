@@ -5,8 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FlowButton } from '../../components/FlowScreen';
 import { ApiError } from '../../lib/api';
-import { getPlan, type Plan } from '../../lib/plans';
-import { centsToDollarText, formatNumber, parseMoney } from '../../plan/draft';
+import { getPlan } from '../../lib/plans';
+import { formatNumber, parseMoney } from '../../plan/draft';
 import { usePlanDraft } from '../../plan/usePlanDraft';
 import { colors, fonts } from '../../theme';
 
@@ -23,11 +23,12 @@ const SLOW_AFTER_MS = 90_000;
 
 type State =
   | { kind: 'pending' }
-  | { kind: 'ready'; plan: Plan }
+  | { kind: 'ready' }
   | { kind: 'failed'; message: string }
   | { kind: 'unreachable' };
 
-// "Planning your week" (/plan/planning?id=…): polls GET /plans/{id} every 2 seconds until the plan is ready or failed.
+// "Planning your week" (/plan/planning?id=…): polls GET /plans/{id} every 2 seconds until the
+// plan is ready or failed. A ready plan opens the week view on home.
 export default function PlanningScreen() {
   const planId = String(useLocalSearchParams<{ id: string }>().id ?? '');
   const { draft } = usePlanDraft();
@@ -62,7 +63,7 @@ export default function PlanningScreen() {
         if (!active) return;
         failures = 0;
         if (plan.status === 'ready') {
-          setState({ kind: 'ready', plan });
+          setState({ kind: 'ready' });
           return;
         }
         if (plan.status === 'failed') {
@@ -100,8 +101,12 @@ export default function PlanningScreen() {
   // (this week's plan is taken), so hold the screen until there's an answer.
   usePreventRemove(state.kind === 'pending', () => {});
 
-  // Leaves the plan flow for home.
+  // Leaves the plan flow for home, which reads the current plan again when it comes back.
   const close = useCallback(() => router.dismissTo('/'), []);
+
+  useEffect(() => {
+    if (state.kind === 'ready') close();
+  }, [state.kind, close]);
 
   const budgetDollars = parseMoney(draft.budget);
 
@@ -115,7 +120,7 @@ export default function PlanningScreen() {
     >
       <Image source={mascot} style={styles.mascot} accessibilityIgnoresInvertColors accessible={false} />
 
-      {state.kind === 'pending' ? (
+      {state.kind === 'pending' || state.kind === 'ready' ? (
         <>
           <Text style={styles.title} accessibilityRole="header">
             Planning your week
@@ -130,8 +135,6 @@ export default function PlanningScreen() {
           <ActivityIndicator style={styles.spinner} color={colors.tomato} size="large" />
         </>
       ) : null}
-
-      {state.kind === 'ready' ? <Ready plan={state.plan} onDone={close} /> : null}
 
       {state.kind === 'failed' ? (
         <>
@@ -166,52 +169,6 @@ export default function PlanningScreen() {
   );
 }
 
-// The week view (A5) and grocery list (A6) come next; until then this sums up the plan.
-function Ready({ plan, onDone }: { plan: Plan; onDone: () => void }) {
-  const stats = [
-    plan.est_total_cents !== null
-      ? {
-          label: 'Groceries',
-          value: `$${centsToDollarText(plan.est_total_cents)}`,
-          sub: `of $${centsToDollarText(plan.budget_cents)}`,
-        }
-      : null,
-    plan.avg_kcal !== null ? { label: 'Calories', value: formatNumber(plan.avg_kcal), sub: 'kcal a day' } : null,
-    plan.avg_protein_g !== null ? { label: 'Protein', value: `${plan.avg_protein_g} g`, sub: 'a day' } : null,
-  ].filter((s): s is { label: string; value: string; sub: string } => s !== null);
-
-  return (
-    <>
-      <Text style={styles.title} accessibilityRole="header">
-        Your week is ready
-      </Text>
-      <Text style={styles.subtitle}>
-        {plan.recipes.length} {plan.recipes.length === 1 ? 'dish' : 'dishes'} across {plan.meals.length} meals.
-      </Text>
-      {stats.length > 0 ? (
-        <View style={styles.stats}>
-          {stats.map((s) => (
-            <View key={s.label} style={styles.stat}>
-              <Text style={styles.statLabel}>{s.label}</Text>
-              <Text style={styles.statValue}>{s.value}</Text>
-              <Text style={styles.statSub}>{s.sub}</Text>
-            </View>
-          ))}
-        </View>
-      ) : null}
-      {plan.notes.map((note) => (
-        <Text key={note} style={styles.note}>
-          {note}
-        </Text>
-      ))}
-      <View style={styles.spacer} />
-      <View style={styles.actions}>
-        <FlowButton label="Done" onPress={onDone} />
-      </View>
-    </>
-  );
-}
-
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
   content: { flexGrow: 1, paddingHorizontal: 24, alignItems: 'center' },
@@ -237,24 +194,4 @@ const styles = StyleSheet.create({
   spinner: { marginTop: 32 },
   spacer: { flex: 1, minHeight: 32 },
   actions: { alignSelf: 'stretch', gap: 6 },
-  stats: { marginTop: 24, flexDirection: 'row', gap: 10, alignSelf: 'stretch' },
-  stat: {
-    flex: 1,
-    padding: 14,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    backgroundColor: colors.white,
-  },
-  statLabel: { fontFamily: fonts.semiBold, fontSize: 12, lineHeight: 16, color: colors.inkMuted },
-  statValue: { marginTop: 4, fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: colors.ink },
-  statSub: { fontFamily: fonts.regular, fontSize: 12, lineHeight: 16, color: colors.inkMuted },
-  note: {
-    marginTop: 14,
-    alignSelf: 'stretch',
-    fontFamily: fonts.regular,
-    fontSize: 14,
-    lineHeight: 20,
-    color: colors.inkMuted,
-  },
 });

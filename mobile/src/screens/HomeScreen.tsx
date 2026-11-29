@@ -1,66 +1,56 @@
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { Me } from '../lib/api';
 import { colors, fonts } from '../theme';
 
-type Props = {
-  me: Me | null;
-  /** Set when the backend couldn't be reached or rejected the token. */
-  error?: string | null;
-  onRetry: () => void;
-  /** Opens the plan flow. */
-  onPlan: () => void;
-  onSignOut: () => void;
-};
+const mascot = require('../../assets/mascot.png');
 
-// Placeholder home for the signed-in app until the week view (A5) exists.
-export default function HomeScreen({ me, error, onRetry, onPlan, onSignOut }: Props) {
+type Props =
+  | { kind: 'loading' }
+  | { kind: 'error'; message: string; onRetry: () => void }
+  | { kind: 'none'; onPlan: () => void; title?: string; subtitle?: string };
+
+/**
+ * The Plan and Groceries tabs before there's a plan to show: loading, an error with retry,
+ * or the start of the plan flow.
+ */
+export default function HomeScreen(props: Props) {
   const insets = useSafeAreaInsets();
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 16 }]}>
-      <View style={styles.body}>
-        {me ? (
-          <>
-            <Text style={styles.title} accessibilityRole="header">
-              You’re in
-            </Text>
-            <Text style={styles.subtitle}>Signed in as {me.email ?? 'your account'}.</Text>
-            <Pressable
-              onPress={onPlan}
-              style={({ pressed }) => [
-                styles.button,
-                styles.primary,
-                { backgroundColor: pressed ? colors.tomatoPressed : colors.tomatoDeep },
-              ]}
-              accessibilityRole="button"
-            >
-              <Text style={[styles.buttonText, { color: colors.white }]}>Plan my week</Text>
-            </Pressable>
-          </>
-        ) : error ? (
-          <>
-            <Text style={styles.title} accessibilityRole="header">
-              Couldn’t reach Muscle Mom
-            </Text>
-            <Text style={styles.subtitle}>{error}</Text>
-            <Pressable onPress={onRetry} style={styles.retry} accessibilityRole="button">
-              <Text style={styles.link}>Try again</Text>
-            </Pressable>
-          </>
-        ) : (
-          <ActivityIndicator color={colors.tomato} />
-        )}
-      </View>
+    <View style={[styles.screen, { paddingTop: insets.top + 24 }]}>
+      {props.kind === 'loading' ? <ActivityIndicator color={colors.tomato} /> : null}
 
-      <Pressable
-        onPress={onSignOut}
-        style={({ pressed }) => [styles.button, { backgroundColor: pressed ? colors.whitePressed : colors.white }]}
-        accessibilityRole="button"
-      >
-        <Text style={styles.buttonText}>Sign out</Text>
-      </Pressable>
+      {props.kind === 'error' ? (
+        <>
+          <Text style={styles.title} accessibilityRole="header">
+            Couldn’t reach Muscle Mom
+          </Text>
+          <Text style={styles.subtitle}>{props.message}</Text>
+          <Pressable onPress={props.onRetry} style={styles.retry} accessibilityRole="button">
+            <Text style={styles.link}>Try again</Text>
+          </Pressable>
+        </>
+      ) : null}
+
+      {props.kind === 'none' ? (
+        <>
+          <Image source={mascot} style={styles.mascot} accessibilityIgnoresInvertColors accessible={false} />
+          <Text style={styles.title} accessibilityRole="header">
+            {props.title ?? 'Let’s plan your week'}
+          </Text>
+          <Text style={styles.subtitle}>
+            {props.subtitle ?? 'Tell us your budget and how you cook, and we’ll make your meals and grocery list.'}
+          </Text>
+          <Pressable
+            onPress={props.onPlan}
+            style={({ pressed }) => [styles.button, { backgroundColor: pressed ? colors.tomatoPressed : colors.tomatoDeep }]}
+            accessibilityRole="button"
+          >
+            <Text style={styles.buttonText}>Plan my week</Text>
+          </Pressable>
+        </>
+      ) : null}
     </View>
   );
 }
@@ -70,13 +60,12 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.cream,
     paddingHorizontal: 24,
-  },
-  body: {
-    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  mascot: { width: 160, height: 160 },
   title: {
+    marginTop: 12,
     fontFamily: fonts.bold,
     fontSize: 28,
     lineHeight: 36,
@@ -85,36 +74,22 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     marginTop: 8,
+    maxWidth: 320,
     fontFamily: fonts.regular,
     fontSize: 16,
     lineHeight: 23,
     color: colors.inkMuted,
     textAlign: 'center',
   },
-  retry: {
-    marginTop: 16,
-  },
-  link: {
-    fontFamily: fonts.semiBold,
-    fontSize: 15,
-    color: colors.link,
-  },
+  retry: { marginTop: 16, minHeight: 44, justifyContent: 'center' },
+  link: { fontFamily: fonts.semiBold, fontSize: 15, color: colors.link },
   button: {
+    marginTop: 28,
     height: 54,
     borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: colors.border,
+    alignSelf: 'stretch',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  primary: {
-    marginTop: 28,
-    alignSelf: 'stretch',
-    borderWidth: 0,
-  },
-  buttonText: {
-    fontFamily: fonts.semiBold,
-    fontSize: 16,
-    color: colors.ink,
-  },
+  buttonText: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.white },
 });
