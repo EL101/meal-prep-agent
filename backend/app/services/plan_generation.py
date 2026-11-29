@@ -626,10 +626,13 @@ async def generate_plan(
         return
     request = PlanRequest.model_validate(plan.inputs)
     week_start = plan.week_start
-    locked, unkeepable = await _locked_meals(repo, plan)
     error: str | None = None
     best = notes = None
+    locked: list[LockedMeal] = []
+    unkeepable = 0
     try:
+        # Inside the try, so a failed read marks the plan failed instead of leaving it pending.
+        locked, unkeepable = await _locked_meals(repo, plan)
         # Covers the price reads too. The worker's job timeout is this plus a margin, so a
         # slow plan is marked failed below instead of being cancelled and left pending.
         async with asyncio.timeout(generator.settings.plan_deadline_seconds):

@@ -532,3 +532,68 @@ def test_current_plan_with_tz_skips_ended_plans(client, user_token):
     assert resp.status_code == 404
     # Without tz, the latest ready plan still comes back.
     assert client.get("/plans/current", headers=auth(user_token)).status_code == 200
+
+
+def test_replan_pending_check_is_per_week(client, unlimited_token):
+    """A newer pending plan for another week doesn't hide this week's pending re-plan."""
+    plan = make_plan(client, unlimited_token)
+    url = f"/plans/{plan['id']}/replan"
+    first = client.post(url, json={"tz": TZ}, headers=auth(unlimited_token))
+    assert first.status_code == 202
+
+    async def move(plan_id: str, days: int) -> None:
+        async with client.sessionmaker() as session:
+            row = await session.get(MealPlan, uuid.UUID(plan_id))
+            row.week_start = row.week_start + timedelta(days=days)
+            await session.commit()
+
+    # Park a newer pending plan in the next week. The user's latest pending plan is now not
+    # for the source plan's week, but the first re-plan still is.
+    client.portal.call(move, first.json()["id"], 7)
+    other = client.post(url, json={"tz": TZ}, headers=auth(unlimited_token))
+    assert other.status_code == 202
+    client.portal.call(move, other.json()["id"], 7)
+    client.portal.call(move, first.json()["id"], -7)
+    blocked = client.post(url, json={"tz": TZ}, headers=auth(unlimited_token))
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"]["pending_plan_id"] == first.json()["id"]
+
+
+def test_current_plan_skips_an_ended_plan_for_an_older_current_one(client, unlimited_token):
+    current = make_plan(client, unlimited_token)
+    newer = client.post(
+        f"/plans/{current['id']}/replan", json={"tz": TZ}, headers=auth(unlimited_token)
+    ).json()
+    run_plan_jobs(client)
+
+    async def end_newer() -> None:
+        async with client.sessionmaker() as session:
+            row = await session.get(MealPlan, uuid.UUID(newer["id"]))
+            await session.refresh(row, ["meals"])
+            for meal in row.meals:
+                meal.date = meal.date - timedelta(days=60)
+            await session.commit()
+
+    client.portal.call(end_newer)
+    resp = client.get("/plans/current", params={"tz": TZ}, headers=auth(unlimited_token))
+    assert resp.status_code == 200 and resp.json()["id"] == current["id"]
+
+
+def test_a_failed_locked_meal_read_fails_the_replan(client, unlimited_token, monkeypatch):
+    plan = make_plan(client, unlimited_token)
+    pending = client.post(
+        f"/plans/{plan['id']}/replan", json={"tz": TZ}, headers=auth(unlimited_token)
+    ).json()
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr("app.services.plan_generation._locked_meals", broken)
+    run_plan_jobs(client)
+    got = client.get(f"/plans/{pending['id']}", headers=auth(unlimited_token)).json()
+    assert got["status"] == "failed" and got["error"]
+    # The week isn't blocked: another re-plan is accepted.
+    resp = client.post(
+        f"/plans/{plan['id']}/replan", json={"tz": TZ}, headers=auth(unlimited_token)
+    )
+    assert resp.status_code == 202

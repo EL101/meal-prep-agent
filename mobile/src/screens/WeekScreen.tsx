@@ -25,7 +25,7 @@ import { colors, fonts } from '../theme';
 // A5 "Your week": every meal by day, with its dish, calories and protein, and a lock.
 export default function WeekScreen({ plan }: { plan: Plan }) {
   const insets = useSafeAreaInsets();
-  const { quota, toggleLock, lockError } = useCurrentPlan();
+  const { quota, toggleLock, lockError, flushLocks } = useCurrentPlan();
   const recipes = new Map(plan.recipes.map((r) => [r.id, r]));
   const days = mealsByDay(plan.meals);
 
@@ -41,7 +41,7 @@ export default function WeekScreen({ plan }: { plan: Plan }) {
             Your week
           </Text>
         </View>
-        <QuotaLine plan={plan} quota={quota} />
+        <QuotaLine plan={plan} quota={quota} flushLocks={flushLocks} />
       </View>
 
       <View style={[styles.card, styles.stats]}>
@@ -152,7 +152,7 @@ function MealRow({
  * Top right of A5. Accounts with a weekly limit see when the next plan opens ("Next plan,
  * Sun, Dec 7"), or a button once it has. Unlimited accounts get Re-plan instead.
  */
-function QuotaLine({ plan, quota }: { plan: Plan; quota: Quota | null }) {
+function QuotaLine({ plan, quota, flushLocks }: { plan: Plan; quota: Quota | null; flushLocks: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!quota) return null;
@@ -162,6 +162,8 @@ function QuotaLine({ plan, quota }: { plan: Plan; quota: Quota | null }) {
       setBusy(true);
       setError(null);
       try {
+        // The new plan keeps the locks saved on the server, so let any lock just pressed land.
+        await flushLocks();
         const next = await replanPlan(plan.id, deviceTimeZone());
         router.push({ pathname: '/plan/planning', params: { id: next.id } });
       } catch (e) {

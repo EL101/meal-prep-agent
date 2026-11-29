@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -140,9 +140,12 @@ function ItemRow({ item, checked, onToggle }: { item: GroceryItem; checked: bool
 function useCheckedItems(planId: string): [Set<string>, (id: string) => void] {
   const key = `groceries.checked.${planId}`;
   const [checked, setChecked] = useState<Set<string>>(new Set());
+  // Ticks wait for the saved ones to load, so a quick tap can't overwrite them.
+  const hydrated = useRef(false);
 
   useEffect(() => {
     let active = true;
+    hydrated.current = false;
     setChecked(new Set());
     AsyncStorage.getItem(key)
       .then((raw) => {
@@ -150,7 +153,10 @@ function useCheckedItems(planId: string): [Set<string>, (id: string) => void] {
         const ids = JSON.parse(raw);
         if (Array.isArray(ids)) setChecked(new Set(ids.filter((id): id is string => typeof id === 'string')));
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) hydrated.current = true;
+      });
     return () => {
       active = false;
     };
@@ -158,6 +164,7 @@ function useCheckedItems(planId: string): [Set<string>, (id: string) => void] {
 
   const toggle = useCallback(
     (id: string) => {
+      if (!hydrated.current) return;
       setChecked((prev) => {
         const next = new Set(prev);
         if (next.has(id)) next.delete(id);

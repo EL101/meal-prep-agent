@@ -148,8 +148,8 @@ async def replan(
     if user.id not in settings.unlimited_plan_user_ids:
         quota = await get_quota(session, user, settings, tz, now)
         raise QuotaExceededError(quota.resets_at)
-    pending = await repo.latest_for_user(user.id, status=PlanStatus.PENDING)
-    if pending is not None and pending.week_start == source.week_start:
+    pending = await repo.pending_for_week(user.id, source.week_start)
+    if pending is not None:
         raise PlanInProgressError(pending.id)
 
     plan = MealPlan(
@@ -198,17 +198,17 @@ async def current_plan(
     With `tz`, a plan whose meals are all in the past doesn't count, so home offers a new
     plan instead of last month's.
     """
-    plan = await MealPlanRepository(session).latest_for_user(
-        user.id, status=PlanStatus.READY, with_children=True
-    )
-    if plan is None:
-        raise PlanNotFoundError
-    if tz is not None:
-        today = local_today(tz, now or datetime.now(UTC))
-        last_day = max((m.date for m in plan.meals), default=plan.week_start + timedelta(days=6))
-        if last_day < today:
+    plans = await MealPlanRepository(session).ready_plans(user.id)
+    if tz is None:
+        if not plans:
             raise PlanNotFoundError
-    return plan
+        return plans[0]
+    today = local_today(tz, now or datetime.now(UTC))
+    for plan in plans:
+        last_day = max((m.date for m in plan.meals), default=plan.week_start + timedelta(days=6))
+        if last_day >= today:
+            return plan
+    raise PlanNotFoundError
 
 
 async def plan_defaults(session: AsyncSession, user: User) -> PlanInputs | None:

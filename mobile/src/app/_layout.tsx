@@ -32,7 +32,7 @@ export default function RootLayout() {
 
   return (
     <SessionContext.Provider value={session}>
-      <CurrentPlanProvider userId={session?.user.id ?? null}>
+      <CurrentPlanProvider key={session?.user.id ?? 'signed-out'} userId={session?.user.id ?? null}>
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.cream } }}>
         <Stack.Protected guard={signedIn} redirectTo="/sign-in">
           <Stack.Screen name="(tabs)" />

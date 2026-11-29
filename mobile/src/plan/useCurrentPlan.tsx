@@ -19,6 +19,8 @@ type CurrentPlan = {
   toggleLock: (mealId: string) => void;
   /** Set when a lock change didn't save. */
   lockError: string | null;
+  /** Resolves once every lock change in flight has been saved (or has failed and rolled back). */
+  flushLocks: () => Promise<void>;
 };
 
 const CurrentPlanContext = createContext<CurrentPlan | null>(null);
@@ -36,10 +38,17 @@ export function CurrentPlanProvider({ userId, children }: { userId: string | nul
   // previous account) can't overwrite a newer one.
   const latest = useRef(0);
   const hasPlan = useRef(false);
+  // Lock changes, so a refresh can't undo one made while it was loading and a second press on
+  // a meal waits for the first to save. `edits` holds the newest lock value per meal and when
+  // it was made; `saving` the requests in flight.
+  const edits = useRef(new Map<string, { locked: boolean; seq: number }>());
+  const saving = useRef(new Map<string, Promise<void>>());
+  const seq = useRef(0);
 
   const reload = useCallback(async () => {
     if (!userId) return;
     const request = ++latest.current;
+    const startedAt = ++seq.current;
     const tz = deviceTimeZone();
     if (!hasPlan.current) setState({ kind: 'loading' });
     getQuota(tz).then(
@@ -50,7 +59,17 @@ export function CurrentPlanProvider({ userId, children }: { userId: string | nul
       const plan = await getCurrentPlan(tz);
       if (request !== latest.current) return;
       hasPlan.current = true;
-      setState({ kind: 'ready', plan });
+      // The server may have read the plan before a lock change made during this request
+      // saved, so keep those changes on top of what it sent.
+      const newer = [...edits.current].filter(([, e]) => e.seq > startedAt);
+      const merged =
+        newer.length === 0
+          ? plan
+          : { ...plan, meals: plan.meals.map((m) => {
+              const edit = newer.find(([id]) => id === m.id)?.[1];
+              return edit ? { ...m, locked: edit.locked } : m;
+            }) };
+      setState({ kind: 'ready', plan: merged });
     } catch (e) {
       if (request !== latest.current) return;
       if (e instanceof ApiError && e.status === 404) {
@@ -66,6 +85,7 @@ export function CurrentPlanProvider({ userId, children }: { userId: string | nul
 
   useEffect(() => {
     hasPlan.current = false;
+    edits.current.clear();
     setQuota(null);
     setLockError(null);
     reload();
@@ -74,6 +94,8 @@ export function CurrentPlanProvider({ userId, children }: { userId: string | nul
   const toggleLock = useCallback(
     (mealId: string) => {
       if (state.kind !== 'ready') return;
+      // One save at a time per meal, so a failed one can't roll back over a later press.
+      if (saving.current.has(mealId)) return;
       const plan = state.plan;
       const meal = plan.meals.find((m) => m.id === mealId);
       if (!meal) return;
@@ -85,10 +107,18 @@ export function CurrentPlanProvider({ userId, children }: { userId: string | nul
       setLockError(null);
       // Show the change at once; put it back if the server doesn't take it.
       setState({ kind: 'ready', plan: withLock(plan, locked) });
-      setMealLocked(plan.id, mealId, locked).catch(() => {
-        setState((s) => (s.kind === 'ready' && s.plan.id === plan.id ? { kind: 'ready', plan: withLock(s.plan, !locked) } : s));
-        setLockError(locked ? 'Couldn’t lock that meal. Try again.' : 'Couldn’t unlock that meal. Try again.');
-      });
+      edits.current.set(mealId, { locked, seq: ++seq.current });
+      const save = setMealLocked(plan.id, mealId, locked)
+        .then(() => undefined)
+        .catch(() => {
+          edits.current.set(mealId, { locked: !locked, seq: ++seq.current });
+          setState((s) => (s.kind === 'ready' && s.plan.id === plan.id ? { kind: 'ready', plan: withLock(s.plan, !locked) } : s));
+          setLockError(locked ? 'Couldn’t lock that meal. Try again.' : 'Couldn’t unlock that meal. Try again.');
+        })
+        .finally(() => {
+          saving.current.delete(mealId);
+        });
+      saving.current.set(mealId, save);
     },
     [state],
   );
@@ -97,9 +127,13 @@ export function CurrentPlanProvider({ userId, children }: { userId: string | nul
   // every state change would re-run the effect, reload, change state, and loop forever.
   const refresh = useCallback(() => void reload(), [reload]);
 
+  const flushLocks = useCallback(async () => {
+    await Promise.all([...saving.current.values()]);
+  }, []);
+
   const value = useMemo(
-    () => ({ state, quota, reload: refresh, toggleLock, lockError }),
-    [state, quota, refresh, toggleLock, lockError],
+    () => ({ state, quota, reload: refresh, toggleLock, lockError, flushLocks }),
+    [state, quota, refresh, toggleLock, lockError, flushLocks],
   );
   return <CurrentPlanContext.Provider value={value}>{children}</CurrentPlanContext.Provider>;
 }
