@@ -48,9 +48,17 @@ export default function PlanningScreen() {
     const poll = async () => {
       const controller = new AbortController();
       inFlight = controller;
-      const deadline = setTimeout(() => controller.abort(), POLL_TIMEOUT_MS);
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      // The deadline covers the whole poll, including the sign-in refresh apiFetch may wait on
+      // before the request starts. A late answer after it is ignored.
+      const timedOut = new Promise<never>((_, reject) => {
+        deadline = setTimeout(() => {
+          controller.abort();
+          reject(new Error('Poll timed out'));
+        }, POLL_TIMEOUT_MS);
+      });
       try {
-        const plan = await getPlan(planId, controller.signal);
+        const plan = await Promise.race([getPlan(planId, controller.signal), timedOut]);
         if (!active) return;
         failures = 0;
         if (plan.status === 'ready') {
