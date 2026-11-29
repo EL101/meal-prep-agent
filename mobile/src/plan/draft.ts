@@ -1,6 +1,15 @@
-// The plan flow's answers (A3 budget and goals, A4 how you cook) as one draft, so going back
-// and forth between steps keeps everything. Pure functions only; usePlanDraft.tsx holds the state.
+// The plan flow's answers (A1 kitchen photos, A2 checked items, A3 budget and goals, A4 how you
+// cook) as one draft, so going back and forth between steps keeps everything. Pure functions
+// only; usePlanDraft.tsx holds the state.
 import type { Equipment, PlanInputs, PlanRequest, Weekday } from '../lib/plans';
+import {
+  confirmedInventory,
+  initialKitchen,
+  kitchenReducer,
+  usesScan,
+  type KitchenAction,
+  type KitchenState,
+} from './kitchen';
 
 export const WEEKDAYS: { day: Weekday; letter: string; name: string }[] = [
   { day: 'sun', letter: 'S', name: 'Sunday' },
@@ -51,6 +60,8 @@ export type PlanDraft = {
   equipment: Equipment[];
   preferences: string;
   restricted: string[];
+  /** A1 and A2: photos, their scan, and the checked items. Not prefilled from the last plan. */
+  kitchen: KitchenState;
 };
 
 /** Used for a first plan, when there's no last plan to prefill from. */
@@ -90,6 +101,7 @@ export function draftFromInputs(inputs: PlanInputs): PlanDraft {
     equipment: [...inputs.equipment],
     preferences: inputs.preferences,
     restricted: [...inputs.restricted_ingredients],
+    kitchen: initialKitchen,
   };
 }
 
@@ -111,14 +123,18 @@ export type DraftAction =
   | { type: 'toggleCookDay'; day: Weekday }
   | { type: 'toggleEquipment'; value: Equipment }
   | { type: 'addRestricted'; name: string }
-  | { type: 'removeRestricted'; name: string };
+  | { type: 'removeRestricted'; name: string }
+  /** A3's Kroger store picker: the store's name and its location id, for Kroger prices. */
+  | { type: 'pickKrogerStore'; name: string; locationId: string }
+  | KitchenAction;
 
 export function draftReducer(draft: PlanDraft, action: DraftAction): PlanDraft {
   switch (action.type) {
     case 'loaded':
       // Only the first answer counts, and never over answers already being edited.
       if (draft.status !== 'loading') return draft;
-      return draftFromInputs(action.inputs ?? FIRST_PLAN_INPUTS);
+      // A1 can add photos before defaults arrive; keep them.
+      return { ...draftFromInputs(action.inputs ?? FIRST_PLAN_INPUTS), kitchen: draft.kitchen };
     case 'set':
       if (action.patch.storeName !== undefined && action.patch.storeName !== draft.storeName) {
         // A Kroger location id belongs to the store it was picked with.
@@ -160,6 +176,10 @@ export function draftReducer(draft: PlanDraft, action: DraftAction): PlanDraft {
     }
     case 'removeRestricted':
       return { ...draft, restricted: draft.restricted.filter((r) => r !== action.name) };
+    case 'pickKrogerStore':
+      return { ...draft, storeName: action.name.slice(0, 100), krogerLocationId: action.locationId };
+    default:
+      return { ...draft, kitchen: kitchenReducer(draft.kitchen, action) };
   }
 }
 
@@ -226,8 +246,9 @@ export function toPlanRequest(draft: PlanDraft, tz: string): PlanRequest {
     equipment: draft.equipment,
     preferences: draft.preferences.trim(),
     restricted_ingredients: draft.restricted,
-    // Photo scanning (A1, A2) comes later; for now every plan starts from an empty kitchen.
-    inventory: [],
+    // The items checked on A2, and their scan so the plan can use receipt prices.
+    inventory: confirmedInventory(draft.kitchen),
+    scan_ids: usesScan(draft.kitchen) && draft.kitchen.scan ? [draft.kitchen.scan.id] : [],
     tz,
   };
 }

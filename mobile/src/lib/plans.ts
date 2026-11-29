@@ -38,7 +38,10 @@ export type PlanInputs = {
 };
 
 export type PlanRequest = PlanInputs & {
+  /** What's already in the kitchen: the items confirmed on A2. */
   inventory: InventoryItem[];
+  /** The kitchen scans those came from, for receipt prices. */
+  scan_ids: string[];
   /** IANA time zone; sets which Sunday-to-Saturday week the plan is for. */
   tz: string;
 };

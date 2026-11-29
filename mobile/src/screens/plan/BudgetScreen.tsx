@@ -5,6 +5,7 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { StepButton } from '../../components/Controls';
 import FlowScreen, { FlowButton, FlowLoading } from '../../components/FlowScreen';
 import { StoreIcon } from '../../components/Icons';
+import KrogerStorePicker from '../../components/KrogerStorePicker';
 import { budgetErrors, LIMITS, parseMoney, proteinShare } from '../../plan/draft';
 import { usePlanDraft } from '../../plan/usePlanDraft';
 import { colors, fonts } from '../../theme';
@@ -83,6 +84,12 @@ export default function BudgetScreen() {
           />
         </View>
         {showErrors && errors.store ? <Text style={styles.error}>{errors.store}</Text> : null}
+        <KrogerStorePicker
+          picked={draft.krogerLocationId !== null}
+          onPick={(store) =>
+            dispatch({ type: 'pickKrogerStore', name: store.name, locationId: store.location_id })
+          }
+        />
       </View>
 
       <View style={[styles.card, { marginTop: 14 }]}>

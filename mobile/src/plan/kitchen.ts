@@ -1,0 +1,174 @@
+// A1 (photos) and A2 (check what we found) state for the plan draft. Pure functions only.
+import type { InventoryItem } from '../lib/plans';
+import type { PhotoKind, ScanItem } from '../lib/scans';
+
+export const MAX_PHOTOS = 5;
+
+export type KitchenMode = PhotoKind | 'skip';
+
+export type KitchenPhoto = {
+  /** Local id, for keys and removing. */
+  id: string;
+  /** A resized JPEG on the device. */
+  uri: string;
+  kind: PhotoKind;
+};
+
+/** Have it / Don't have it, for items Claude wasn't sure about. Sure items count as had. */
+export type ItemAnswer = 'have' | 'dont' | null;
+
+export type KitchenItem = {
+  id: string;
+  name: string;
+  quantity: number | null;
+  unit: string | null;
+  note: string;
+  sure: boolean;
+  answer: ItemAnswer;
+  /** Added by hand on A2. */
+  added?: boolean;
+};
+
+export type KitchenState = {
+  mode: KitchenMode;
+  photos: KitchenPhoto[];
+  /** The scan for the current photos. A new photo set means a new scan. */
+  scan: { id: string; photosKey: string } | null;
+  /** The A2 list, once the scan is read. Edits live here. */
+  items: KitchenItem[] | null;
+};
+
+export const initialKitchen: KitchenState = { mode: 'receipt', photos: [], scan: null, items: null };
+
+export type KitchenAction =
+  | { type: 'kitchenMode'; mode: KitchenMode }
+  | { type: 'addPhotos'; photos: KitchenPhoto[] }
+  | { type: 'removePhoto'; id: string }
+  | { type: 'scanStarted'; scanId: string; photosKey: string }
+  | { type: 'scanRead'; scanId: string; items: ScanItem[] }
+  | { type: 'answerItem'; id: string; answer: ItemAnswer }
+  | { type: 'saveItem'; item: KitchenItem }
+  | { type: 'removeItem'; id: string };
+
+/** Identifies a photo set, so going back and forward without changes reuses its scan. */
+export function photosKey(photos: KitchenPhoto[]): string {
+  return photos.map((p) => `${p.kind}:${p.uri}`).join('|');
+}
+
+let nextId = 0;
+export function localId(prefix: string): string {
+  nextId += 1;
+  return `${prefix}-${Date.now().toString(36)}-${nextId}`;
+}
+
+export function kitchenReducer(state: KitchenState, action: KitchenAction): KitchenState {
+  switch (action.type) {
+    case 'kitchenMode':
+      return { ...state, mode: action.mode };
+    case 'addPhotos': {
+      const room = MAX_PHOTOS - state.photos.length;
+      if (room <= 0) return state;
+      return { ...state, photos: [...state.photos, ...action.photos.slice(0, room)] };
+    }
+    case 'removePhoto':
+      return { ...state, photos: state.photos.filter((p) => p.id !== action.id) };
+    case 'scanStarted':
+      return { ...state, scan: { id: action.scanId, photosKey: action.photosKey }, items: null };
+    case 'scanRead':
+      // Only the first read of the current scan, so edits survive polling and going back.
+      if (state.scan?.id !== action.scanId || state.items !== null) return state;
+      return {
+        ...state,
+        items: action.items.map((item) => ({
+          id: localId('item'),
+          name: item.name,
+          quantity: item.quantity,
+          unit: item.unit,
+          note: item.note,
+          sure: item.sure,
+          answer: null,
+        })),
+      };
+    case 'answerItem':
+      return { ...state, items: mapItems(state, (i) => (i.id === action.id ? { ...i, answer: action.answer } : i)) };
+    case 'saveItem': {
+      const items = state.items ?? [];
+      const exists = items.some((i) => i.id === action.item.id);
+      return {
+        ...state,
+        items: exists ? items.map((i) => (i.id === action.item.id ? action.item : i)) : [...items, action.item],
+      };
+    }
+    case 'removeItem':
+      return { ...state, items: (state.items ?? []).filter((i) => i.id !== action.id) };
+  }
+}
+
+function mapItems(state: KitchenState, fn: (item: KitchenItem) => KitchenItem): KitchenItem[] | null {
+  return state.items ? state.items.map(fn) : state.items;
+}
+
+/** Claude was sure, the user said they have it, or the user typed it in. */
+export function isConfirmed(item: KitchenItem): boolean {
+  return item.sure || item.added === true || item.answer === 'have';
+}
+
+/** The unsure items still waiting for Have it or Don't have it. */
+export function unanswered(items: KitchenItem[]): KitchenItem[] {
+  return items.filter((i) => !i.sure && !i.added && i.answer === null);
+}
+
+/** True when the plan should use the scan: photos were scanned and A2 has been read. */
+export function usesScan(kitchen: KitchenState): boolean {
+  return kitchen.mode !== 'skip' && kitchen.scan !== null && kitchen.items !== null;
+}
+
+/** The request's inventory: the items the user confirmed on A2. */
+export function confirmedInventory(kitchen: KitchenState): InventoryItem[] {
+  if (!usesScan(kitchen)) return [];
+  const seen = new Set<string>();
+  const inventory: InventoryItem[] = [];
+  for (const item of kitchen.items ?? []) {
+    const name = item.name.trim().slice(0, 100);
+    const key = name.toLowerCase();
+    if (!name || !isConfirmed(item) || seen.has(key)) continue;
+    seen.add(key);
+    inventory.push({
+      name,
+      quantity: item.quantity !== null && item.quantity > 0 ? item.quantity : null,
+      unit: item.unit?.trim().slice(0, 32) || null,
+    });
+  }
+  return inventory.slice(0, 200);
+}
+
+/** "1.5 lb", "6", "1 bag", or "" when there's no quantity. */
+export function formatQuantity(item: Pick<KitchenItem, 'quantity' | 'unit'>): string {
+  const unit = item.unit?.trim() ?? '';
+  if (item.quantity === null) return unit;
+  const amount = Number.isInteger(item.quantity) ? String(item.quantity) : String(Math.round(item.quantity * 100) / 100);
+  return unit ? `${amount} ${unit}` : amount;
+}
+
+/** A typed quantity: "1.5" or "1,5" as a number, "" as null, anything else undefined (invalid). */
+export function parseQuantity(text: string): number | null | undefined {
+  const cleaned = text.trim().replace(',', '.');
+  if (!cleaned) return null;
+  if (!/^\d*\.?\d+$/.test(cleaned)) return undefined;
+  const value = Number(cleaned);
+  return value > 0 ? value : undefined;
+}
+
+const COUNT_WORDS = ['no', 'one', 'two', 'three', 'four', 'five'];
+
+/** "From your grocery receipt and one fridge photo." */
+export function scannedFromText(kinds: PhotoKind[]): string {
+  const receipts = kinds.filter((k) => k === 'receipt').length;
+  const fridge = kinds.length - receipts;
+  const parts: string[] = [];
+  if (receipts === 1) parts.push('your grocery receipt');
+  else if (receipts > 1) parts.push(`${COUNT_WORDS[receipts] ?? receipts} grocery receipts`);
+  if (fridge === 1) parts.push(`${receipts ? 'one' : 'your'} fridge photo`);
+  else if (fridge > 1) parts.push(`${COUNT_WORDS[fridge] ?? fridge} fridge photos`);
+  return parts.length ? `From ${parts.join(' and ')}.` : 'Add what’s in your kitchen.';
+}
