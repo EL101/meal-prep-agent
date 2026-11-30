@@ -36,6 +36,7 @@ def item(name: str, **overrides) -> ScannedItem:
         "price_cents": None,
         "package_count": None,
         "package_grams": None,
+        "price_key": None,
     }
     return ScannedItem(**(fields | overrides))
 

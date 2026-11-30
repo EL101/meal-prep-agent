@@ -14,6 +14,7 @@ import anthropic
 from pydantic import BaseModel, Field
 
 from app.models.inventory_scan import PhotoKind
+from app.services.pricing import bls_catalog
 
 logger = logging.getLogger(__name__)
 
@@ -51,11 +52,17 @@ class ScannedItem(BaseModel):
     package_grams: float | None = Field(
         description="Receipt items only: estimated weight of ONE package in grams"
     )
+    price_key: str | None = Field(
+        description="Receipt items only: the price catalog key this item is, if it is one; else null"
+    )
 
 
 class KitchenScanResult(BaseModel):
     items: list[ScannedItem]
-    store_name: str | None = Field(description="The store printed on a receipt, else null")
+    store_name: str | None = Field(
+        description="The store or chain printed on a receipt, without its store number or "
+        "address, e.g. 'Trader Joe's'; else null"
+    )
 
 
 @dataclass(frozen=True)
@@ -89,7 +96,13 @@ receipt, what was bought.
 - Prices only come from receipts: price_cents is the line total in cents, package_count how \
 many packages it paid for, package_grams your estimate of one package's weight. Leave all three \
 null for fridge and pantry items.
-- Never invent items you can't see."""
+- price_key: for a receipt item that is one of the price catalog items below, its key (plain \
+"BANANAS" is bananas; "chicken breast, boneless" is chicken_breast; organic or flavored \
+versions are not). Null otherwise, and for fridge and pantry items.
+- Never invent items you can't see.
+
+Price catalog (key: item):
+"""
 
 
 class ClaudeKitchenReader:
@@ -121,7 +134,7 @@ class ClaudeKitchenReader:
             response = await self._client.beta.messages.parse(
                 model=self._model,
                 max_tokens=16000,
-                system=_SYSTEM,
+                system=_SYSTEM + "\n".join(bls_catalog()),
                 messages=[{"role": "user", "content": content}],
                 output_format=KitchenScanResult,
                 thinking={"type": "adaptive"},

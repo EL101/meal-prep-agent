@@ -45,3 +45,13 @@ class KrogerStoreRead(BaseModel):
 
 class KrogerStoresRead(BaseModel):
     stores: list[KrogerStoreRead] = Field(default_factory=list)
+
+
+class StoreSuggestionRead(BaseModel):
+    name: str
+    # Plans there can use the user's receipt prices from the last 60 days.
+    has_receipt_prices: bool
+
+
+class StoreSuggestionsRead(BaseModel):
+    stores: list[StoreSuggestionRead] = Field(default_factory=list)

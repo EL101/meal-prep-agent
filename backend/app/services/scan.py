@@ -26,6 +26,8 @@ from app.services.photo_storage import (
     StorageError,
     sniff_image_type,
 )
+from app.services.pricing import bls_items
+from app.services.receipt_memory import save_scan_prices
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +134,7 @@ def clean_items(result: KitchenScanResult, photos: list[dict]) -> list[dict]:
             "price_cents": None,
             "package_count": None,
             "package_grams": None,
+            "price_key": None,
         }
         if source == PhotoKind.RECEIPT and item.price_cents and 0 < item.price_cents < 100_000:
             entry["price_cents"] = int(item.price_cents)
@@ -139,6 +142,7 @@ def clean_items(result: KitchenScanResult, photos: list[dict]) -> list[dict]:
             entry["package_count"] = count if 0 < count <= 100 else 1
             grams = item.package_grams
             entry["package_grams"] = grams if grams and 0 < grams <= 50_000 else None
+            entry["price_key"] = item.price_key if item.price_key in bls_items() else None
         items.append(entry)
         if len(items) >= MAX_ITEMS:
             break
@@ -202,6 +206,8 @@ async def read_scan(
         scan.store_name = store_name
         scan.status = ScanStatus.READY
         scan.error = None
+        # Remembered for later plans at this store (see receipt_memory).
+        await save_scan_prices(session, scan)
     await session.commit()
     logger.info(
         "scan %s %s: %d items; claude tokens in=%s out=%s",

@@ -63,3 +63,13 @@ export type KrogerStore = {
 /** Kroger-family stores near a 5-digit ZIP. 503 (ApiError) when the server has no Kroger keys. */
 export const findKrogerStores = (zip: string) =>
   apiFetch<{ stores: KrogerStore[] }>(`/stores/kroger?zip=${encodeURIComponent(zip)}`);
+
+export type StoreSuggestion = {
+  name: string;
+  /** Plans there can use the user's receipt prices from the last 60 days. */
+  has_receipt_prices: boolean;
+};
+
+/** A3's store suggestions: stores from the user's receipts first, then common chains. */
+export const getStoreSuggestions = (signal?: AbortSignal) =>
+  apiFetch<{ stores: StoreSuggestion[] }>('/stores/suggestions', { signal });

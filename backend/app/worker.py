@@ -1,15 +1,20 @@
-"""The arq worker that generates plans and reads kitchen scans. Run it with `uv run arq app.worker.WorkerSettings`."""
+"""The arq worker: generates plans, reads kitchen scans, and prunes old receipt prices nightly.
+
+Run it with `uv run arq app.worker.WorkerSettings`.
+"""
 
 import logging
 import uuid
 from typing import ClassVar
 
+from arq import cron
 from arq.connections import RedisSettings
 
 from app.config import get_settings
 from app.db import SessionLocal
 from app.services.plan_generation import run_plan_job
 from app.services.plan_jobs import build_generator, nutrition_source, scan_job
+from app.services.receipt_memory import prune_receipt_prices
 
 logging.basicConfig(level=logging.INFO)
 
@@ -30,8 +35,18 @@ async def scan_kitchen_job(ctx: dict, scan_id: str) -> None:
     await scan_job(get_settings(), uuid.UUID(scan_id))
 
 
+async def prune_receipt_prices_job(ctx: dict) -> int:
+    async with SessionLocal() as session:
+        return await prune_receipt_prices(session)
+
+
 class WorkerSettings:
     functions: ClassVar = [generate_plan_job, scan_kitchen_job]
+    # 08:15 UTC is the middle of the night across the US. Plans already skip rows older than
+    # 60 days, so this only keeps the table small.
+    cron_jobs: ClassVar = [
+        cron(prune_receipt_prices_job, hour=8, minute=15, run_at_startup=False, unique=True)
+    ]
     on_startup = startup
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url or "redis://localhost:6379")
     # Claude plus solving takes 20 to 60 seconds. plan_deadline_seconds ends a slow job first

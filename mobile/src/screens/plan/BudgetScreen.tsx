@@ -6,6 +6,7 @@ import { StepButton } from '../../components/Controls';
 import FlowScreen, { FlowButton, FlowLoading } from '../../components/FlowScreen';
 import { StoreIcon } from '../../components/Icons';
 import KrogerStorePicker from '../../components/KrogerStorePicker';
+import StoreSuggestions from '../../components/StoreSuggestions';
 import { budgetErrors, LIMITS, parseMoney, proteinShare } from '../../plan/draft';
 import { usePlanDraft } from '../../plan/usePlanDraft';
 import { colors, fonts } from '../../theme';
@@ -75,7 +76,7 @@ export default function BudgetScreen() {
           <TextInput
             value={draft.storeName}
             onChangeText={(text) => dispatch({ type: 'set', patch: { storeName: text } })}
-            placeholder="Where you shop, e.g. Kroger"
+            placeholder="Where you shop, e.g. Trader Joe’s"
             placeholderTextColor={colors.inkMuted}
             maxLength={100}
             autoCapitalize="words"
@@ -83,6 +84,10 @@ export default function BudgetScreen() {
             style={styles.storeInput}
           />
         </View>
+        <StoreSuggestions
+          value={draft.storeName}
+          onPick={(storeName) => dispatch({ type: 'set', patch: { storeName } })}
+        />
         {showErrors && errors.store ? <Text style={styles.error}>{errors.store}</Text> : null}
         <KrogerStorePicker
           picked={draft.krogerLocationId !== null}

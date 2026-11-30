@@ -9,6 +9,7 @@ from app.models.grocery_price import GroceryPrice
 from app.models.inventory_scan import InventoryScan
 from app.models.meal_plan import MealPlan
 from app.models.planned_meal import PlannedMeal
+from app.models.receipt_price import SavedReceiptPrice
 from app.models.recipe import Recipe
 from app.models.user import User
 
@@ -20,5 +21,6 @@ __all__ = [
     "MealPlan",
     "PlannedMeal",
     "Recipe",
+    "SavedReceiptPrice",
     "User",
 ]

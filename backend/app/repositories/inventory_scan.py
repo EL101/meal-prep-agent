@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Sequence
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.models.inventory_scan import InventoryScan
 from app.repositories.base import BaseRepository
@@ -36,3 +36,15 @@ class InventoryScanRepository(BaseRepository[InventoryScan]):
             select(InventoryScan.photos).where(InventoryScan.user_id == user_id)
         )
         return [p["path"] for photos in result.scalars() for p in photos or [] if p.get("path")]
+
+    async def recent_store_names(self, user_id: uuid.UUID, limit: int = 20) -> list[str]:
+        """Stores printed on the user's receipts, most recently scanned first."""
+        latest = func.max(InventoryScan.created_at)
+        result = await self.session.execute(
+            select(InventoryScan.store_name)
+            .where(InventoryScan.user_id == user_id, InventoryScan.store_name.is_not(None))
+            .group_by(InventoryScan.store_name)
+            .order_by(latest.desc())
+            .limit(limit)
+        )
+        return [name for name in result.scalars() if name]

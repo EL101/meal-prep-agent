@@ -2,11 +2,28 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from app.api.deps import CurrentUserDep, KrogerDep
-from app.schemas.scan import KrogerStoreRead, KrogerStoresRead
+from app.api.deps import CurrentUserDep, KrogerDep, SessionDep
+from app.schemas.scan import (
+    KrogerStoreRead,
+    KrogerStoresRead,
+    StoreSuggestionRead,
+    StoreSuggestionsRead,
+)
 from app.services.kroger import KrogerError
+from app.services.stores import store_suggestions
 
 router = APIRouter(prefix="/stores", tags=["stores"])
+
+
+@router.get("/suggestions", response_model=StoreSuggestionsRead)
+async def suggestions(user: CurrentUserDep, session: SessionDep) -> StoreSuggestionsRead:
+    """A3's store suggestions: stores from the user's receipts, then common chains."""
+    found = await store_suggestions(session, user.id)
+    return StoreSuggestionsRead(
+        stores=[
+            StoreSuggestionRead(name=s.name, has_receipt_prices=s.has_receipt_prices) for s in found
+        ]
+    )
 
 
 @router.get("/kroger", response_model=KrogerStoresRead)

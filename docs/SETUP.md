@@ -48,4 +48,6 @@ Kroger prices (optional, one time):
 2. Set `KROGER_CLIENT_ID` and `KROGER_CLIENT_SECRET` on both the backend and the worker. The API uses them for A3's "find your Kroger store" search; the worker uses them for shelf prices.
 3. Without them, A3's Kroger search says it isn't set up, and every plan uses receipt and BLS prices.
 
-Prices on a plan come from, in order: the user's receipt (when they scanned one), the Kroger store's regular shelf price (when they picked a Kroger store on A3), the BLS average, then Claude's estimate.
+Prices on a plan come from, in order: the user's receipt (the plan's own scans, then any receipt from the same store in the last 60 days), the Kroger store's regular shelf price (when they picked a Kroger store on A3), the BLS average, then Claude's estimate. When the user's receipts from that store cover at least 3 BLS items, BLS and estimated prices are scaled by how that store compared with the BLS averages (capped at 0.7x to 1.5x), and the plan says so in a note.
+
+Receipt prices are remembered in the `receipt_prices` table. Stores match by chain, not location: "TRADER JOE'S #552" on a receipt and "Trader Joes" typed on A3 are the same store (`app/services/stores.py`). Plans ignore rows older than 60 days, and the worker deletes them nightly at 08:15 UTC (an arq cron job, nothing to set up). Without the worker (no `REDIS_URL`) old rows are still ignored, just not deleted.
