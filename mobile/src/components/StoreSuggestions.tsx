@@ -22,7 +22,7 @@ export default function StoreSuggestions({ value, onPick }: Props) {
   useEffect(() => {
     const controller = new AbortController();
     getStoreSuggestions(controller.signal)
-      .then((result) => setStores(result.stores))
+      .then((result) => setStores(Array.isArray(result?.stores) ? result.stores : []))
       // Suggestions are a shortcut; typing the store still works without them.
       .catch(() => {});
     return () => controller.abort();

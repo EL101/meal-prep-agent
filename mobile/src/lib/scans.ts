@@ -1,4 +1,5 @@
 // Kitchen scan and store endpoints. Types mirror backend/app/schemas/scan.py.
+import { File as ExpoFile } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import { apiFetch } from './api';
@@ -42,8 +43,10 @@ export async function createScan(photos: ScanUpload[]): Promise<Scan> {
       const blob = await (await fetch(photo.uri)).blob();
       form.append('photos', blob, name);
     } else {
-      // React Native's FormData reads the file from its URI.
-      form.append('photos', { uri: photo.uri, name, type: 'image/jpeg' } as unknown as Blob);
+      // Expo's fetch (the global fetch since SDK 52) can't send React Native's
+      // `{ uri, name, type }` parts; it throws "Unsupported FormDataPart implementation".
+      // expo-file-system's File is a Blob it can read.
+      form.append('photos', new ExpoFile(photo.uri) as unknown as Blob, name);
     }
     form.append('kinds', photo.kind);
   }

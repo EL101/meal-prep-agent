@@ -69,10 +69,13 @@ export default function KitchenScreen() {
       dispatch({ type: 'scanStarted', scanId: scan.id, photosKey: key });
       router.push('/plan/items');
     } catch (e) {
+      if (!(e instanceof ApiError)) console.warn('photo upload failed', e);
       setError(
         e instanceof ApiError && e.status !== 401
           ? e.message
-          : 'Couldn’t upload your photos. Check your connection and try again.',
+          : __DEV__ && e instanceof Error
+            ? `Couldn’t upload your photos: ${e.message}`
+            : 'Couldn’t upload your photos. Check your connection and try again.',
       );
     } finally {
       setBusy(false);
