@@ -69,15 +69,29 @@ _UNIT_GRAMS = {
     "pint": 473.176,
 }
 
-# The lookbehind stops "1/2 gal" from reading as "2 gal".
+# Kroger's `size` is free text ("16 oz", "1/2 gal", "1 1/2 lb", "6 ct / 5.3 oz"). The amount
+# is a whole number, a decimal, a fraction or a whole number and a fraction. The lookbehind
+# keeps a match from starting partway through a number.
 _SIZE = re.compile(
-    r"(?<![\d./])(?:(\d+)\s*(?:ct|pk|pack|x)\s*/\s*)?(\d+(?:\.\d+)?|\d*\.\d+)\s*"
+    r"(?<![\d./])(?:(\d+)\s*(?:ct|pk|pack|x)\s*/\s*)?"
+    r"(\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?|\d*\.\d+)\s*"
     r"(fl\.?\s*oz|[a-z]+)\b"
 )
 
 
+def _amount(text: str) -> float:
+    """'2' -> 2, '1.5' -> 1.5, '1/2' -> 0.5, '1 1/2' -> 1.5."""
+    whole, _, fraction = text.rpartition(" ") if "/" in text else ("", "", text)
+    if "/" in fraction:
+        num, den = fraction.split("/")
+        value = int(num) / int(den) if int(den) else 0.0
+    else:
+        value = float(fraction)
+    return value + (int(whole) if whole.strip() else 0)
+
+
 def size_grams(size: str) -> int | None:
-    """'16 oz' -> 454, '1/2 gal' -> None, '12 ct' -> None. Counts have no weight to use."""
+    """'16 oz' -> 454, '1/2 gal' -> 1893, '12 ct' -> None. Counts have no weight to use."""
     text = size.lower().strip()
     match = _SIZE.search(text)
     if not match:
@@ -87,7 +101,7 @@ def size_grams(size: str) -> int | None:
     per = _UNIT_GRAMS.get(unit)
     if per is None:
         return None
-    grams = float(amount) * per * (int(count) if count else 1)
+    grams = _amount(amount) * per * (int(count) if count else 1)
     return round(grams) if grams >= 1 else None
 
 
