@@ -107,8 +107,8 @@ export default function ItemsScreen() {
     }
   };
 
-  // Opened without a scan (a deep link or reload): start from the photos.
-  if (!scanId) {
+  // Opened without a scan or kept items (a deep link or reload): start from the photos.
+  if (!scanId && !items) {
     return (
       <FlowScreen step={2} onBack={() => router.back()} title="Check what we found">
         <Text style={styles.empty}>Add a receipt or fridge photo first.</Text>
@@ -175,7 +175,8 @@ export default function ItemsScreen() {
       step={2}
       onBack={() => router.back()}
       title="Check what we found"
-      subtitle={scannedFromText(kinds)}
+      // A re-plan's kept items have no photos on this device.
+      subtitle={kinds.length ? scannedFromText(kinds) : 'From this week’s plan. Change anything that’s off.'}
       footer={
         <>
           {waiting > 0 ? (
@@ -188,7 +189,7 @@ export default function ItemsScreen() {
         </>
       }
     >
-      {thumbs}
+      {kinds.length ? thumbs : null}
 
       {unsure.length > 0 ? (
         <>

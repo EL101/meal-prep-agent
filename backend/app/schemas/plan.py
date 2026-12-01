@@ -103,11 +103,16 @@ class PlanInputs(BaseModel):
         return list(seen)
 
 
-class PlanRequest(PlanInputs):
+class PlanAnswers(PlanInputs):
+    """Every answer from A1 to A4: what a plan was made from, and what a re-plan starts from."""
+
     # What's already in the kitchen: the items the user confirmed on A2.
     inventory: list[InventoryItem] = Field(default_factory=list, max_length=200)
     # The A1 scans those items came from, so the plan can use their receipt prices.
     scan_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5)
+
+
+class PlanRequest(PlanAnswers):
     # The user's IANA time zone, e.g. "America/New_York". Sets which week the plan is for.
     tz: TimeZone
 
@@ -169,6 +174,8 @@ class PlanRead(BaseModel):
     store_name: str | None
     # The plan this one re-planned, if any.
     replan_of_id: uuid.UUID | None
+    # The answers it was made from, so Re-plan can open the flow with them filled in.
+    inputs: PlanAnswers
     recipes: list[RecipeRead]
     meals: list[PlannedMealRead]
     grocery_items: list[GroceryItemRead]
@@ -182,6 +189,8 @@ class PlanDefaults(BaseModel):
 
 class ReplanRequest(BaseModel):
     tz: TimeZone
+    # The answers as edited in the flow. Without them, the re-plan reuses the plan's own.
+    answers: PlanAnswers | None = None
 
 
 class MealLockUpdate(BaseModel):

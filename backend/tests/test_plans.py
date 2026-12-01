@@ -597,3 +597,37 @@ def test_a_failed_locked_meal_read_fails_the_replan(client, unlimited_token, mon
         f"/plans/{plan['id']}/replan", json={"tz": TZ}, headers=auth(unlimited_token)
     )
     assert resp.status_code == 202
+
+
+def test_replan_with_edited_answers(client, unlimited_token):
+    plan = make_plan(client, unlimited_token, preferences="spicy")
+    # The plan carries its answers, so the flow can open with them filled in.
+    assert plan["inputs"]["preferences"] == "spicy"
+    assert plan["inputs"]["budget_cents"] == plan_body()["budget_cents"]
+    assert "tz" not in plan["inputs"]
+
+    answers = {k: v for k, v in plan["inputs"].items()} | {
+        "budget_cents": 8000,
+        "preferences": "no spice",
+    }
+    resp = client.post(
+        f"/plans/{plan['id']}/replan",
+        json={"tz": TZ, "answers": answers},
+        headers=auth(unlimited_token),
+    )
+    assert resp.status_code == 202, resp.text
+    new = resp.json()
+    assert new["replan_of_id"] == plan["id"]
+    assert new["budget_cents"] == 8000
+    assert new["inputs"]["preferences"] == "no spice"
+    assert new["week_start"] == plan["week_start"]
+
+    # Someone else's scan can't ride along.
+    run_plan_jobs(client)
+    bad = answers | {"scan_ids": [str(uuid.uuid4())]}
+    resp = client.post(
+        f"/plans/{new['id']}/replan",
+        json={"tz": TZ, "answers": bad},
+        headers=auth(unlimited_token),
+    )
+    assert resp.status_code == 422

@@ -1,5 +1,5 @@
 // A1 (photos) and A2 (check what we found) state for the plan draft. Pure functions only.
-import type { InventoryItem } from '../lib/plans';
+import type { InventoryItem, PlanAnswers } from '../lib/plans';
 import type { PhotoKind, ScanItem } from '../lib/scans';
 
 export const MAX_PHOTOS = 5;
@@ -122,11 +122,41 @@ export function unanswered(items: KitchenItem[]): KitchenItem[] {
 export function usesScan(kitchen: KitchenState): boolean {
   return (
     kitchen.mode !== 'skip' &&
-    kitchen.scan !== null &&
     kitchen.items !== null &&
-    // Photos added or removed since the scan make its items stale.
-    kitchen.scan.photosKey === photosKey(kitchen.photos)
+    // Photos added or removed since the scan make its items stale. Items kept from an earlier
+    // plan (a re-plan) have no photos on this device, and count until photos are added.
+    (kitchen.scan !== null
+      ? kitchen.scan.photosKey === photosKey(kitchen.photos)
+      : kitchen.photos.length === 0)
   );
+}
+
+/** True when A1 is showing the kitchen items kept from the plan being re-planned. */
+export function hasKeptItems(kitchen: KitchenState): boolean {
+  return kitchen.photos.length === 0 && kitchen.items !== null && usesScan(kitchen);
+}
+
+/**
+ * A re-plan's kitchen: the items confirmed for the plan, all counted as had, and their scan
+ * (for receipt prices). The photos stay on the server; A1 shows the items instead.
+ */
+export function kitchenFromAnswers(answers: Pick<PlanAnswers, 'inventory' | 'scan_ids'>): KitchenState {
+  if (answers.inventory.length === 0) return { ...initialKitchen, mode: 'skip' };
+  const scanId = answers.scan_ids[0];
+  return {
+    mode: 'receipt',
+    photos: [],
+    scan: scanId ? { id: scanId, photosKey: photosKey([]) } : null,
+    items: answers.inventory.map((item) => ({
+      id: localId('item'),
+      name: item.name,
+      quantity: item.quantity ?? null,
+      unit: item.unit ?? null,
+      note: '',
+      sure: true,
+      answer: 'have' as const,
+    })),
+  };
 }
 
 /** The request's inventory: the items the user confirmed on A2. */

@@ -6,7 +6,7 @@ import FlowScreen, { FlowButton } from '../../components/FlowScreen';
 import { CameraIcon, CloseIcon, PlusIcon, ReceiptIcon, WalletIcon } from '../../components/Icons';
 import { ApiError } from '../../lib/api';
 import { createScan } from '../../lib/scans';
-import { MAX_PHOTOS, photosKey, type KitchenMode } from '../../plan/kitchen';
+import { hasKeptItems, isConfirmed, MAX_PHOTOS, photosKey, type KitchenMode } from '../../plan/kitchen';
 import { choosePhotos, takePhoto, type PickResult } from '../../plan/pickPhotos';
 import { usePlanDraft } from '../../plan/usePlanDraft';
 import { colors, fonts } from '../../theme';
@@ -44,7 +44,15 @@ export default function KitchenScreen() {
     dispatch({ type: 'kitchenMode', mode: next });
   };
 
+  // A re-plan opens with the plan's kitchen items; Next reviews them on A2 without a new scan.
+  const kept = hasKeptItems(kitchen);
+  const keptCount = kept ? (kitchen.items ?? []).filter(isConfirmed).length : 0;
+
   const next = async () => {
+    if (kept) {
+      router.push('/plan/items');
+      return;
+    }
     if (mode === 'skip' || photos.length === 0) {
       router.push('/plan/budget');
       return;
@@ -75,6 +83,13 @@ export default function KitchenScreen() {
   let footer: ReactNode;
   if (!scanning) {
     footer = <FlowButton label="Next" onPress={next} />;
+  } else if (kept) {
+    footer = (
+      <>
+        <FlowButton label="Next" onPress={next} />
+        <FlowButton label="Upload new photos instead" variant="text" onPress={openLibrary} />
+      </>
+    );
   } else if (photos.length === 0) {
     footer = (
       <>
@@ -163,7 +178,18 @@ export default function KitchenScreen() {
         </View>
       ) : null}
 
-      {scanning ? <Text style={styles.hint}>You can add a receipt and fridge photos together.</Text> : null}
+      {kept ? (
+        <View style={styles.keptCard}>
+          <Text style={styles.photosLabel}>From this week’s plan · {keptCount} items</Text>
+          <Text style={styles.keptBody} numberOfLines={2}>
+            {(kitchen.items ?? []).filter(isConfirmed).map((i) => i.name).join(', ')}
+          </Text>
+          <Text style={styles.keptHint}>Next lets you check them. New photos replace them.</Text>
+        </View>
+      ) : null}
+      {scanning && !kept ? (
+        <Text style={styles.hint}>You can add a receipt and fridge photos together.</Text>
+      ) : null}
       {error ? (
         <Text style={styles.error} accessibilityLiveRegion="polite">
           {error}
@@ -283,6 +309,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  keptCard: {
+    marginTop: 24,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+    backgroundColor: colors.white,
+  },
+  keptBody: { marginTop: 4, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: colors.ink },
+  keptHint: { marginTop: 6, fontFamily: fonts.regular, fontSize: 12, lineHeight: 16, color: colors.inkMuted },
   hint: { marginTop: 16, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: colors.inkMuted },
   error: { marginTop: 12, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: colors.link },
 });

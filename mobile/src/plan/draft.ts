@@ -1,10 +1,11 @@
 // The plan flow's answers (A1 kitchen photos, A2 checked items, A3 budget and goals, A4 how you
 // cook) as one draft, so going back and forth between steps keeps everything. Pure functions
 // only; usePlanDraft.tsx holds the state.
-import type { Equipment, PlanInputs, PlanRequest, Weekday } from '../lib/plans';
+import type { Equipment, Plan, PlanAnswers, PlanInputs, PlanRequest, Weekday } from '../lib/plans';
 import {
   confirmedInventory,
   initialKitchen,
+  kitchenFromAnswers,
   kitchenReducer,
   usesScan,
   type KitchenAction,
@@ -60,8 +61,10 @@ export type PlanDraft = {
   equipment: Equipment[];
   preferences: string;
   restricted: string[];
-  /** A1 and A2: photos, their scan, and the checked items. Not prefilled from the last plan. */
+  /** A1 and A2: photos, their scan, and the checked items. Only a re-plan prefills these. */
   kitchen: KitchenState;
+  /** The plan being re-planned: the flow opened from its Re-plan button, with its answers. */
+  replanOf: string | null;
 };
 
 /** Used for a first plan, when there's no last plan to prefill from. */
@@ -102,6 +105,16 @@ export function draftFromInputs(inputs: PlanInputs): PlanDraft {
     preferences: inputs.preferences,
     restricted: [...inputs.restricted_ingredients],
     kitchen: initialKitchen,
+    replanOf: null,
+  };
+}
+
+/** A re-plan's draft: every answer the plan was made from, kitchen items included. */
+export function draftFromPlan(plan: Pick<Plan, 'id' | 'inputs'>): PlanDraft {
+  return {
+    ...draftFromInputs(plan.inputs),
+    kitchen: kitchenFromAnswers(plan.inputs),
+    replanOf: plan.id,
   };
 }
 
@@ -110,6 +123,8 @@ export const initialDraft: PlanDraft = { ...draftFromInputs(FIRST_PLAN_INPUTS), 
 export type DraftAction =
   /** Defaults arrived (null: no last plan, or they couldn't load). */
   | { type: 'loaded'; inputs: PlanInputs | null }
+  /** Re-plan: the plan being re-planned arrived. */
+  | { type: 'loadedPlan'; plan: Pick<Plan, 'id' | 'inputs'> }
   | {
       type: 'set';
       patch: Partial<
@@ -135,6 +150,12 @@ export function draftReducer(draft: PlanDraft, action: DraftAction): PlanDraft {
       if (draft.status !== 'loading') return draft;
       // A1 can add photos before defaults arrive; keep them.
       return { ...draftFromInputs(action.inputs ?? FIRST_PLAN_INPUTS), kitchen: draft.kitchen };
+    case 'loadedPlan': {
+      if (draft.status !== 'loading') return draft;
+      const next = draftFromPlan(action.plan);
+      // Photos added before the plan arrived replace its kept items.
+      return draft.kitchen.photos.length > 0 ? { ...next, kitchen: draft.kitchen } : next;
+    }
     case 'set':
       if (action.patch.storeName !== undefined && action.patch.storeName !== draft.storeName) {
         // A Kroger location id belongs to the store it was picked with.

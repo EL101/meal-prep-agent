@@ -16,7 +16,7 @@ from app.models.user import User
 from app.repositories.inventory_scan import InventoryScanRepository
 from app.repositories.meal_plan import MealPlanRepository, PlannedMealRepository
 from app.repositories.user import UserRepository
-from app.schemas.plan import PlanInputs, PlanRequest
+from app.schemas.plan import PlanAnswers, PlanInputs, PlanRequest
 from app.services.plan_jobs import PlanJobQueue
 from app.services.planning_rules import local_today, week_start_on_or_after
 
@@ -106,12 +106,7 @@ async def request_plan(
     plan counts against the quota; a failed one doesn't.
     """
     now = now or datetime.now(UTC)
-    if request.scan_ids:
-        scans = await InventoryScanRepository(session).many_for_user(request.scan_ids, user.id)
-        if len(scans) != len(set(request.scan_ids)) or any(
-            s.status != ScanStatus.READY for s in scans
-        ):
-            raise ScanNotUsableError
+    await _check_scans(session, user, request.scan_ids)
     # Hold the user's row so two requests at once can't both pass the quota check.
     await UserRepository(session).lock(user.id)
     quota = await get_quota(session, user, settings, request.tz, now)
@@ -135,6 +130,15 @@ async def request_plan(
     return await _save_and_queue(session, user, queue, plan)
 
 
+async def _check_scans(session: AsyncSession, user: User, scan_ids: list[uuid.UUID]) -> None:
+    """The scans must be the user's own and finished."""
+    if not scan_ids:
+        return
+    scans = await InventoryScanRepository(session).many_for_user(scan_ids, user.id)
+    if len(scans) != len(set(scan_ids)) or any(s.status != ScanStatus.READY for s in scans):
+        raise ScanNotUsableError
+
+
 async def replan(
     session: AsyncSession,
     user: User,
@@ -142,9 +146,13 @@ async def replan(
     queue: PlanJobQueue,
     plan_id: uuid.UUID,
     tz: str,
+    answers: PlanAnswers | None = None,
     now: datetime | None = None,
 ) -> MealPlan:
-    """Make a new plan for the same week from the same answers, keeping the locked meals.
+    """Make a new plan for the same week, keeping the locked meals.
+
+    It uses `answers` when given (the flow's answers, edited from the plan's), else the plan's
+    own answers.
 
     Only unlimited accounts can re-plan; everyone else gets one plan a week. The new plan
     counts toward the week like any other, and the old one stays as it was.
@@ -163,13 +171,19 @@ async def replan(
     pending = await repo.pending_for_week(user.id, source.week_start)
     if pending is not None:
         raise PlanInProgressError(pending.id)
+    if answers is not None:
+        await _check_scans(session, user, answers.scan_ids)
+        inputs = answers.model_dump(mode="json")
+        budget_cents = answers.budget_cents
+    else:
+        inputs, budget_cents = source.inputs, source.budget_cents
 
     plan = MealPlan(
         user_id=user.id,
         week_start=source.week_start,
         status=PlanStatus.PENDING,
-        inputs={**source.inputs, "tz": tz},
-        budget_cents=source.budget_cents,
+        inputs={**inputs, "tz": tz},
+        budget_cents=budget_cents,
         replan_of_id=source.id,
         created_at=now,
         notes=[],
