@@ -56,7 +56,7 @@ from app.services.pricing import (
     scaled,
     store_factor,
 )
-from app.services.receipt_memory import as_prices, remembered_prices
+from app.services.receipt_memory import as_price, as_prices, remembered_prices
 from app.services.recipe_ai import (
     CookSessionBrief,
     DraftIngredient,
@@ -442,17 +442,25 @@ class PlanGenerator:
         the Kroger shelf price when the plan is for a Kroger store. Anything not found here
         falls back to BLS or Claude's estimate in `_groceries`.
         """
-        firsts: dict[str, DraftIngredient] = {}
+        by_key: dict[str, list[DraftIngredient]] = {}
         for recipe in recipes:
             for ing in recipe.ingredients:
-                firsts.setdefault(self._key(ing), ing)
+                by_key.setdefault(self._key(ing), []).append(ing)
 
         packages: dict[str, Package] = {}
         to_look_up: list[tuple[str, DraftIngredient]] = []
-        for key, ing in firsts.items():
-            receipt = self.receipt_prices.get(name_key(ing.inventory_name or "")) or (
-                self.receipt_prices.get(name_key(ing.name))
+        for key, ings in by_key.items():
+            # Any of the line's names can match a receipt ("whole milk" and "milk" are one line).
+            receipt = next(
+                (
+                    found
+                    for i in ings
+                    for name in (i.inventory_name or "", i.name)
+                    if (found := self.receipt_prices.get(name_key(name))) is not None
+                ),
+                None,
             )
+            ing = ings[0]
             if receipt is not None:
                 packages[key] = Package(
                     grams=receipt.grams,
@@ -697,13 +705,12 @@ async def _receipt_prices(
     Receipts from the same store in the last 60 days come first; the plan's own scans (the
     user's own only) override them, whatever store their receipts are from.
     """
-    remembered = as_prices(
-        await remembered_prices(session, user_id, request.store.name, request.scan_ids)
-    )
+    rows = await remembered_prices(session, user_id, request.store.name, request.scan_ids)
     scans = await InventoryScanRepository(session).many_for_user(request.scan_ids, user_id)
     scans.sort(key=lambda s: s.created_at)
     current = receipt_prices(item for scan in scans for item in scan.items or [])
-    return {**remembered, **current}, list(remembered.values())
+    # The factor's samples stay in purchase order, so the latest price of each BLS item counts.
+    return {**as_prices(rows), **current}, [as_price(row) for row in rows]
 
 
 async def _locked_meals(repo: MealPlanRepository, plan: MealPlan) -> tuple[list[LockedMeal], int]:

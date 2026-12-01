@@ -49,7 +49,10 @@ class WorkerSettings:
     ]
     on_startup = startup
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url or "redis://localhost:6379")
-    # Claude plus solving takes 20 to 60 seconds. plan_deadline_seconds ends a slow job first
-    # and marks its plan failed; the extra minute is for saving that, so this cancel never fires.
-    job_timeout = get_settings().plan_deadline_seconds + 60
+    # Claude plus solving takes 20 to 60 seconds, and reading photos about as long. Each job's
+    # own deadline ends it first and marks it failed; the extra minute is for saving that, so
+    # this cancel never fires. arq has one timeout for every job, so it covers the longer one.
+    job_timeout = (
+        max(get_settings().plan_deadline_seconds, get_settings().scan_deadline_seconds) + 60
+    )
     max_jobs = 4

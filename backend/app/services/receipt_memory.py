@@ -70,17 +70,18 @@ async def remembered_prices(
     return await repo.recent_at_store(user_id, key, since)
 
 
+def as_price(row: SavedReceiptPrice) -> ReceiptPrice:
+    return ReceiptPrice(
+        grams=row.package_grams,
+        price_cents=row.price_cents,
+        label=row.label,
+        price_key=row.price_key,
+    )
+
+
 def as_prices(rows: Iterable[SavedReceiptPrice]) -> dict[str, ReceiptPrice]:
-    """Rows keyed by name_key, the latest purchase of each food winning."""
-    return {
-        row.name_key: ReceiptPrice(
-            grams=row.package_grams,
-            price_cents=row.price_cents,
-            label=row.label,
-            price_key=row.price_key,
-        )
-        for row in rows
-    }
+    """Rows (oldest first) keyed by name_key, the latest purchase of each food winning."""
+    return {row.name_key: as_price(row) for row in rows}
 
 
 async def prune_receipt_prices(session: AsyncSession, now: datetime | None = None) -> int:

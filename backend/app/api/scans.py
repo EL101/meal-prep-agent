@@ -24,10 +24,23 @@ async def create_scan(
     """Upload A1's photos. The scan comes back pending; poll `GET /scans/{id}` until it's ready."""
     if len(kinds) != len(photos):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Give one kind per photo.")
+    # Checked before reading anything, so extra parts can't make the server buffer them.
+    if len(photos) > scan_service.MAX_PHOTOS:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"Add 1 to {scan_service.MAX_PHOTOS} photos.",
+        )
     uploaded = []
-    for photo, kind in zip(photos, kinds, strict=True):
+    for n, (photo, kind) in enumerate(zip(photos, kinds, strict=True), start=1):
         # One byte over the limit is enough to say it's too big, without reading it all.
-        uploaded.append(scan_service.UploadedPhoto(kind, await photo.read(MAX_PHOTO_BYTES + 1)))
+        data = await photo.read(MAX_PHOTO_BYTES + 1)
+        if len(data) > MAX_PHOTO_BYTES:
+            # Stop here, before reading the rest.
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"Photo {n} is too large. Use photos under 5 MB.",
+            )
+        uploaded.append(scan_service.UploadedPhoto(kind, data))
     try:
         scan = await scan_service.create_scan(session, user, storage, queue, uploaded)
     except scan_service.ScanPhotoError as e:

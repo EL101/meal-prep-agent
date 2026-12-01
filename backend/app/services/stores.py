@@ -58,6 +58,16 @@ _FILLER = {
 }  # fmt: skip
 
 
+# Numbers that are part of a store's name ("Food 4 Less") rather than a store number.
+_NAME_NUMBERS = {"4"}
+
+
+def _ends_name(token: str, after_first: bool) -> bool:
+    """A store number ("#552", "0123") ends the name; what follows is usually the address."""
+    plain = re.sub(r"[^\w]", "", token)
+    return after_first and any(c.isdigit() for c in plain) and plain not in _NAME_NUMBERS
+
+
 def _normalize(name: str) -> list[str]:
     decomposed = unicodedata.normalize("NFKD", name.casefold().replace("&", " and "))
     plain = "".join(c for c in decomposed if not unicodedata.combining(c))
@@ -65,8 +75,7 @@ def _normalize(name: str) -> list[str]:
     tokens = re.findall(r"[^\W_]+", plain)
     out: list[str] = []
     for token in tokens:
-        # A store number ("#552", "0123") ends the name; what follows is usually the address.
-        if any(c.isdigit() for c in token) and out and token not in {"4"}:
+        if _ends_name(token, bool(out)):
             break
         out.append(token)
     return out
@@ -101,7 +110,8 @@ def store_label(name: str) -> str:
     words = name.split()
     kept: list[str] = []
     for word in words:
-        if any(c.isdigit() for c in word) and kept:
+        # The same rule as store_key, so a suggestion's key is the key of what it came from.
+        if _ends_name(word, bool(kept)):
             break
         kept.append(word)
     label = " ".join(kept)[:100]

@@ -38,6 +38,8 @@ export default function KitchenScreen() {
   const openLibrary = () => add(() => choosePhotos(photoKind, room));
 
   const setMode = (next: KitchenMode) => {
+    // Switching to skip mid-upload would open A2 for photos the user just dropped.
+    if (busy) return;
     setError(null);
     dispatch({ type: 'kitchenMode', mode: next });
   };

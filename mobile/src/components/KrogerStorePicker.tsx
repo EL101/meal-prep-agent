@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -35,23 +35,28 @@ export default function KrogerStorePicker({ picked, onPick }: Props) {
   const [busy, setBusy] = useState(false);
   const [stores, setStores] = useState<KrogerStore[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Only the latest search may update the list, so a slow earlier one can't overwrite it.
+  const latest = useRef(0);
 
   const search = async () => {
     if (!/^\d{5}$/.test(zip)) {
       setError('Enter a 5-digit ZIP code.');
       return;
     }
+    const id = ++latest.current;
     setBusy(true);
     setError(null);
     try {
       const result = await findKrogerStores(zip);
+      if (id !== latest.current) return;
       setStores(result.stores);
       if (result.stores.length === 0) setError('No Kroger stores near that ZIP.');
     } catch (e) {
+      if (id !== latest.current) return;
       setStores(null);
       setError(e instanceof ApiError && e.status !== 401 ? e.message : 'Couldn’t search right now. Try again.');
     } finally {
-      setBusy(false);
+      if (id === latest.current) setBusy(false);
     }
   };
 

@@ -120,7 +120,13 @@ export function unanswered(items: KitchenItem[]): KitchenItem[] {
 
 /** True when the plan should use the scan: photos were scanned and A2 has been read. */
 export function usesScan(kitchen: KitchenState): boolean {
-  return kitchen.mode !== 'skip' && kitchen.scan !== null && kitchen.items !== null;
+  return (
+    kitchen.mode !== 'skip' &&
+    kitchen.scan !== null &&
+    kitchen.items !== null &&
+    // Photos added or removed since the scan make its items stale.
+    kitchen.scan.photosKey === photosKey(kitchen.photos)
+  );
 }
 
 /** The request's inventory: the items the user confirmed on A2. */

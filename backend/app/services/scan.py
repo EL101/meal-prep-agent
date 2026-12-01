@@ -193,8 +193,10 @@ async def read_scan(
         logger.exception("scan %s failed", scan_id)
         error = "Something went wrong reading your photos. Try again."
 
-    scan = await repo.get(scan_id)
+    scan = await repo.get_pending_for_update(scan_id)
     if scan is None:
+        # Gone, or another run of this job already finished it.
+        logger.info("scan %s is no longer pending; not saving", scan_id)
         return
     scan.claude_input_tokens = reader.input_tokens
     scan.claude_output_tokens = reader.output_tokens

@@ -325,6 +325,7 @@ def test_no_kroger_lookups_without_a_location(client, token):
         ("1.5 kg", 1500),
         ("6 ct / 5.3 oz", 902),
         ("12 ct", None),
+        ("1/2 gal", None),
         ("each", None),
         ("", None),
     ],
@@ -422,6 +423,8 @@ def test_kroger_stores_endpoint(client, token):
     from app.main import app
     from app.services.kroger import KrogerStore
 
+    # Not set up, whatever credentials this machine's environment has.
+    app.dependency_overrides[get_kroger] = lambda: None
     assert client.get("/stores/kroger?zip=45202", headers=auth(token)).status_code == 503
 
     class Stores:
@@ -481,3 +484,98 @@ def test_deleting_the_account_deletes_its_photos(client, monkeypatch):
     assert storage_call.method == "DELETE"
     prefixes = json.loads(storage_call.content)["prefixes"]
     assert len(prefixes) == 2 and all(p.startswith(f"{user_id}/") for p in prefixes)
+
+
+def test_deleting_the_account_keeps_everything_if_photos_cant_be_deleted(client, monkeypatch):
+    user_id = uuid.uuid4()
+    token = make_token(sub=user_id)
+    scan(client, token)
+    calls = _mock_supabase(monkeypatch, 500)
+    assert client.delete("/me", headers=auth(token)).status_code == 502
+    # Storage failed first, so the account and its scans are still there to retry with.
+    assert not any("/auth/" in c.url.path for c in calls)
+    assert len(client.get("/me", headers=auth(token)).json()["id"]) > 0
+
+    async def scans():
+        async with client.sessionmaker() as session:
+            rows = await session.execute(
+                __import__("sqlalchemy").select(InventoryScan).filter_by(user_id=user_id)
+            )
+            return len(list(rows.scalars()))
+
+    assert client.portal.call(scans) == 1
+
+
+@pytest.mark.parametrize(
+    "token_body, product_body",
+    [
+        ([], None),
+        ({"access_token": "tok", "expires_in": None}, {"data": "nope"}),
+        (
+            {"access_token": "tok"},
+            {
+                "data": [
+                    {
+                        "description": "Eggs",
+                        "address": 5,
+                        "items": [{"size": "12 oz", "price": {"regular": "x"}}],
+                    }
+                ]
+            },
+        ),
+    ],
+)
+def test_malformed_kroger_responses_are_kroger_errors(token_body, product_body):
+    from app.services.kroger import KrogerError
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/connect/oauth2/token":
+            return httpx.Response(200, json=token_body)
+        return httpx.Response(200, json=product_body)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            kroger = KrogerClient("id", "secret", http=http)
+            with pytest.raises(KrogerError):
+                await kroger.price("01400943", "eggs")
+            with pytest.raises(KrogerError):
+                await kroger.stores_near("45202")
+
+    import anyio
+
+    anyio.run(run)
+
+
+def test_too_many_photos_are_rejected_before_reading(client, token, monkeypatch):
+    from starlette.datastructures import UploadFile
+
+    reads = 0
+    real_read = UploadFile.read
+
+    async def counting_read(self, size=-1):
+        nonlocal reads
+        reads += 1
+        return await real_read(self, size)
+
+    monkeypatch.setattr(UploadFile, "read", counting_read)
+    resp = upload(client, token, [(JPEG, "fridge")] * 6)
+    assert resp.status_code == 422
+    assert reads == 0
+
+
+def test_a_second_run_of_a_scan_job_changes_nothing(client, token):
+    from sqlalchemy import func, select
+
+    from app.models.receipt_price import SavedReceiptPrice
+
+    resp = upload(client, token)
+    scan_id = uuid.UUID(resp.json()["id"])
+    # The same job delivered twice, the second while the first is still reading.
+    client.plan_queue.scan_ids.append(scan_id)
+    run_scan_jobs(client)
+
+    async def count():
+        async with client.sessionmaker() as session:
+            return await session.scalar(select(func.count()).select_from(SavedReceiptPrice))
+
+    assert client.portal.call(count) == 2

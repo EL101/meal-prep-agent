@@ -37,23 +37,25 @@ async def get_or_create_user(session: AsyncSession, claims: TokenClaims) -> User
 async def delete_user(
     session: AsyncSession, user: User, settings: Settings, storage: PhotoStorage | None = None
 ) -> None:
-    """Delete the user's data here and their kitchen photos, then their Supabase account.
+    """Delete the user's kitchen photos, then their data here, then their Supabase account.
 
-    Local data goes first so it can never outlive the account. If the Supabase call then
-    fails (or times out), the account may still exist; if so, the user can sign in and retry.
+    Photos go first, while the scan rows still say where they are: if storage fails, nothing
+    is deleted and the user can retry. Local data goes before the account so it can never
+    outlive it. If the Supabase call then fails (or times out), the account may still exist;
+    if so, the user can sign in and retry.
     """
     if not settings.supabase_secret_key:
         raise RuntimeError("SUPABASE_SECRET_KEY is not set")
     user_id = user.id
     photo_paths = await InventoryScanRepository(session).photo_paths_for_user(user_id)
-    await UserRepository(session).delete(user)
-    await session.commit()
     if photo_paths:
         try:
             await (storage or SupabasePhotoStorage(settings)).delete(photo_paths)
-        except StorageError:
-            # The rows pointing at them are gone; log the paths so they can be removed by hand.
+        except StorageError as e:
             logger.exception("couldn't delete %d photos of user %s", len(photo_paths), user_id)
+            raise AccountDeletionError(str(e)) from e
+    await UserRepository(session).delete(user)
+    await session.commit()
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.delete(

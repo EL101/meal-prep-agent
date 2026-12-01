@@ -3,7 +3,7 @@ from collections.abc import Sequence
 
 from sqlalchemy import func, select
 
-from app.models.inventory_scan import InventoryScan
+from app.models.inventory_scan import InventoryScan, ScanStatus
 from app.repositories.base import BaseRepository
 
 
@@ -14,6 +14,17 @@ class InventoryScanRepository(BaseRepository[InventoryScan]):
         result = await self.session.execute(
             select(InventoryScan)
             .where(InventoryScan.id == scan_id, InventoryScan.user_id == user_id)
+            .execution_options(populate_existing=True)
+        )
+        return result.scalar_one_or_none()
+
+    async def get_pending_for_update(self, scan_id: uuid.UUID) -> InventoryScan | None:
+        """The scan if it's still pending, locked until commit so a second run of its job waits
+        and then sees it finished."""
+        result = await self.session.execute(
+            select(InventoryScan)
+            .where(InventoryScan.id == scan_id, InventoryScan.status == ScanStatus.PENDING)
+            .with_for_update()
             .execution_options(populate_existing=True)
         )
         return result.scalar_one_or_none()
