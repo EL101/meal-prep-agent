@@ -1,6 +1,6 @@
 // A1 (photos) and A2 (check what we found) state for the plan draft. Pure functions only.
 import type { InventoryItem, PlanAnswers } from '../lib/plans';
-import type { PhotoKind, ScanItem } from '../lib/scans';
+import type { Doubt, PhotoKind, ScanItem } from '../lib/scans';
 
 export const MAX_PHOTOS = 5;
 
@@ -14,7 +14,8 @@ export type KitchenPhoto = {
   kind: PhotoKind;
 };
 
-/** Have it / Don't have it, for items Claude wasn't sure about. Sure items count as had. */
+/** The user's answer for an item Claude wasn't sure about: they have it (as picked or edited),
+ * or they don't. Sure items count as had. */
 export type ItemAnswer = 'have' | 'dont' | null;
 
 export type KitchenItem = {
@@ -24,6 +25,9 @@ export type KitchenItem = {
   unit: string | null;
   note: string;
   sure: boolean;
+  /** What A2 asks about an unsure item; see `ScanItem.doubt`. */
+  doubt?: Doubt | null;
+  alternatives?: string[] | null;
   answer: ItemAnswer;
   /** Added by hand on A2. */
   added?: boolean;
@@ -46,7 +50,8 @@ export type KitchenAction =
   | { type: 'removePhoto'; id: string }
   | { type: 'scanStarted'; scanId: string; photosKey: string }
   | { type: 'scanRead'; scanId: string; items: ScanItem[] }
-  | { type: 'answerItem'; id: string; answer: ItemAnswer }
+  // `changes`: the option picked for an identity question, or the amount for an amount one.
+  | { type: 'answerItem'; id: string; answer: ItemAnswer; changes?: Partial<Pick<KitchenItem, 'name' | 'quantity'>> }
   | { type: 'saveItem'; item: KitchenItem }
   | { type: 'removeItem'; id: string };
 
@@ -86,11 +91,16 @@ export function kitchenReducer(state: KitchenState, action: KitchenAction): Kitc
           unit: item.unit,
           note: item.note,
           sure: item.sure,
+          doubt: item.sure ? null : (item.doubt ?? 'presence'),
+          alternatives: item.alternatives ?? null,
           answer: null,
         })),
       };
     case 'answerItem':
-      return { ...state, items: mapItems(state, (i) => (i.id === action.id ? { ...i, answer: action.answer } : i)) };
+      return {
+        ...state,
+        items: mapItems(state, (i) => (i.id === action.id ? { ...i, ...action.changes, answer: action.answer } : i)),
+      };
     case 'saveItem': {
       const items = state.items ?? [];
       const exists = items.some((i) => i.id === action.item.id);
@@ -113,7 +123,7 @@ export function isConfirmed(item: KitchenItem): boolean {
   return item.sure || item.added === true || item.answer === 'have';
 }
 
-/** The unsure items still waiting for Have it or Don't have it. */
+/** The unsure items A2 still has a question about. */
 export function unanswered(items: KitchenItem[]): KitchenItem[] {
   return items.filter((i) => !i.sure && !i.added && i.answer === null);
 }
@@ -184,6 +194,18 @@ export function formatQuantity(item: Pick<KitchenItem, 'quantity' | 'unit'>): st
   if (item.quantity === null) return unit;
   const amount = Number.isInteger(item.quantity) ? String(item.quantity) : String(Math.round(item.quantity * 100) / 100);
   return unit ? `${amount} ${unit}` : amount;
+}
+
+/** The amount one tap of A2's stepper moves to: counts by 1; weights and volumes by a quarter
+ * below 1, a half up to 4, then by 1, snapped to that step. */
+export function stepQuantity(quantity: number | null, unit: string | null, direction: 1 | -1): number {
+  const counted = !unit?.trim();
+  const current = quantity ?? (direction > 0 ? 0 : 1);
+  // The size of the step depends on where it starts going up and where it ends going down.
+  const from = direction > 0 ? current : current - 0.001;
+  const step = counted || from >= 4 ? 1 : from >= 1 ? 0.5 : 0.25;
+  const next = Math.round((current + direction * step) / step) * step;
+  return Math.max(counted ? 1 : 0.25, Math.round(next * 100) / 100);
 }
 
 /** A typed quantity: "1.5" or "1,5" as a number, "" as null, anything else undefined (invalid). */

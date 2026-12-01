@@ -4,6 +4,7 @@ import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'rea
 
 import FlowScreen, { FlowButton } from '../../components/FlowScreen';
 import { CheckIcon, PlusIcon } from '../../components/Icons';
+import { StepButton } from '../../components/Controls';
 import ItemEditor from '../../components/ItemEditor';
 import { ApiError } from '../../lib/api';
 import { createScan, getScan } from '../../lib/scans';
@@ -13,6 +14,7 @@ import {
   localId,
   photosKey,
   scannedFromText,
+  stepQuantity,
   unanswered,
   type ItemAnswer,
   type KitchenItem,
@@ -168,7 +170,8 @@ export default function ItemsScreen() {
   const found = items.filter((i) => i.sure || i.added);
   const shown = expanded ? found : found.slice(0, COLLAPSED_COUNT);
   const waiting = unanswered(items).length;
-  const answer = (id: string, value: ItemAnswer) => dispatch({ type: 'answerItem', id, answer: value });
+  const answer = (id: string, value: ItemAnswer, changes?: Changes) =>
+    dispatch({ type: 'answerItem', id, answer: value, changes });
 
   return (
     <FlowScreen
@@ -201,17 +204,7 @@ export default function ItemsScreen() {
             {unsure.map((item, i) => (
               <View key={item.id}>
                 {i > 0 ? <View style={styles.hr} /> : null}
-                <View style={styles.unsure}>
-                  <Text style={styles.itemTitle}>{item.name}?</Text>
-                  {item.note || formatQuantity(item) ? (
-                    <Text style={styles.itemNote}>{[formatQuantity(item), item.note].filter(Boolean).join(', ')}</Text>
-                  ) : null}
-                  <View style={styles.chips}>
-                    <Chip label="Have it" on={item.answer === 'have'} check onPress={() => answer(item.id, 'have')} />
-                    <Chip label="Don’t have it" on={item.answer === 'dont'} onPress={() => answer(item.id, 'dont')} />
-                    <Chip label="Edit" on={false} onPress={() => setEditing(item)} />
-                  </View>
-                </View>
+                <UnsureRow item={item} onAnswer={answer} onEdit={() => setEditing(item)} />
               </View>
             ))}
           </View>
@@ -288,6 +281,85 @@ export default function ItemsScreen() {
   );
 }
 
+type Changes = Partial<Pick<KitchenItem, 'name' | 'quantity'>>;
+
+/** "salsa, pesto or marinara?" */
+function choiceTitle(options: string[]): string {
+  const text = options.length > 1 ? `${options.slice(0, -1).join(', ')} or ${options[options.length - 1]}` : options[0];
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}?`;
+}
+
+/**
+ * One "Not sure about these" item, asked the way Claude was unsure: which food it is (a chip per
+ * option, or Neither), how much there is (a stepper), or whether it's there at all.
+ */
+function UnsureRow({
+  item,
+  onAnswer,
+  onEdit,
+}: {
+  item: KitchenItem;
+  onAnswer: (id: string, answer: ItemAnswer, changes?: Changes) => void;
+  onEdit: () => void;
+}) {
+  const alternatives = item.alternatives ?? [];
+  const options = item.doubt === 'identity' && alternatives.length > 1 ? alternatives : null;
+  const amount = item.doubt === 'amount';
+  const had = item.answer === 'have';
+  const quantity = formatQuantity(item);
+  const step = (direction: 1 | -1) =>
+    onAnswer(item.id, 'have', { quantity: stepQuantity(item.quantity, item.unit, direction) });
+
+  let title = `${item.name}?`;
+  if (options) title = choiceTitle(options);
+  else if (amount) title = `How much ${item.name}?`;
+  // The amount is the question, so the note only gives the detail.
+  const detail = amount ? item.note : [options ? '' : quantity, item.note].filter(Boolean).join(', ');
+
+  return (
+    <View style={styles.unsure}>
+      <Text style={styles.itemTitle}>{title}</Text>
+      {detail ? <Text style={styles.itemNote}>{detail}</Text> : null}
+      {amount && item.answer !== 'dont' ? (
+        <View style={styles.amountRow}>
+          <StepButton kind="minus" label={`Less ${item.name}`} onPress={() => step(-1)} size={18} />
+          <Text style={styles.amount} accessibilityLiveRegion="polite">
+            {quantity || 'Some'}
+          </Text>
+          <StepButton kind="plus" label={`More ${item.name}`} onPress={() => step(1)} size={18} />
+        </View>
+      ) : null}
+      <View style={styles.chips}>
+        {options ? (
+          <>
+            {options.map((option) => (
+              <Chip
+                key={option}
+                label={option}
+                on={had && item.name === option}
+                check
+                onPress={() => onAnswer(item.id, 'have', { name: option })}
+              />
+            ))}
+            <Chip label="Neither" on={item.answer === 'dont'} onPress={() => onAnswer(item.id, 'dont')} />
+          </>
+        ) : (
+          <>
+            <Chip
+              label={amount ? 'About right' : 'Have it'}
+              on={had}
+              check
+              onPress={() => onAnswer(item.id, 'have')}
+            />
+            <Chip label="Don’t have it" on={item.answer === 'dont'} onPress={() => onAnswer(item.id, 'dont')} />
+          </>
+        )}
+        <Chip label="Edit" on={false} onPress={onEdit} />
+      </View>
+    </View>
+  );
+}
+
 function Chip({ label, on, check, onPress }: { label: string; on: boolean; check?: boolean; onPress: () => void }) {
   return (
     <Pressable
@@ -332,6 +404,8 @@ const styles = StyleSheet.create({
   hr: { height: 1, backgroundColor: colors.cardBorder },
   inset: { marginHorizontal: 16 },
   unsure: { paddingVertical: 14, paddingHorizontal: 16 },
+  amountRow: { marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  amount: { minWidth: 72, textAlign: 'center', fontFamily: fonts.semiBold, fontSize: 16, color: colors.ink },
   itemTitle: { fontFamily: fonts.semiBold, fontSize: 16, lineHeight: 22, color: colors.ink },
   itemNote: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: colors.inkMuted },
   chips: { marginTop: 10, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

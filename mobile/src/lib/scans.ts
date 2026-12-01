@@ -8,12 +8,17 @@ export type PhotoKind = 'receipt' | 'fridge';
 
 export type ScanStatus = 'pending' | 'ready' | 'failed';
 
+export type Doubt = 'presence' | 'identity' | 'amount';
+
 /** One thing Claude found. `sure: false` items go in A2's "Not sure about these". */
 export type ScanItem = {
   name: string;
   quantity: number | null;
   unit: string | null;
   sure: boolean;
+  /** For an unsure item, what A2 asks: have it, which of `alternatives` it is, or how much. */
+  doubt?: Doubt | null;
+  alternatives?: string[] | null;
   note: string;
   /** The kind of photo it was found in. */
   source: PhotoKind;

@@ -10,7 +10,7 @@ from app.services.kitchen_ai import KitchenScanResult, ScanError, ScannedItem
 from app.services.kroger import KrogerClient, KrogerPrice, _best_price, size_grams
 from app.services.photo_storage import SupabasePhotoStorage
 from app.services.plan_generation import PlanGenerator, run_plan_job
-from app.services.scan import run_scan_job
+from app.services.scan import clean_items, run_scan_job
 from tests.conftest import SUPABASE_URL, make_token
 from tests.plan_fakes import FakeDrafter, FakeNutrition
 from tests.test_auth import _mock_supabase, auth
@@ -31,6 +31,8 @@ def item(name: str, **overrides) -> ScannedItem:
         "quantity": 1.0,
         "unit": None,
         "sure": True,
+        "doubt": None,
+        "alternatives": None,
         "note": "",
         "photo": 1,
         "price_cents": None,
@@ -133,6 +135,8 @@ def test_the_job_reads_items_with_receipt_prices_only(client, token):
         "quantity": 1.0,
         "unit": None,
         "sure": False,
+        "doubt": "presence",
+        "alternatives": None,
         "note": "1 bag, in the crisper drawer",
         "source": "fridge",
         "price_cents": None,
@@ -582,3 +586,70 @@ def test_a_second_run_of_a_scan_job_changes_nothing(client, token):
             return await session.scalar(select(func.count()).select_from(SavedReceiptPrice))
 
     assert client.portal.call(count) == 2
+
+
+FRIDGE = [{"kind": "fridge", "path": "a.jpg"}]
+
+
+def questions(*items: ScannedItem) -> list[tuple]:
+    cleaned = clean_items(KitchenScanResult(items=list(items), store_name=None), FRIDGE)
+    return [(i["name"], i["sure"], i["doubt"], i["alternatives"]) for i in cleaned]
+
+
+def test_unsure_items_get_one_of_three_questions():
+    assert questions(
+        item("rice", sure=False, doubt="amount"),
+        item("eggs", sure=False, doubt="presence"),
+        item("marinara", sure=False, doubt="identity", alternatives=["marinara", "salsa"]),
+        item("butter", sure=False),
+        item("milk", doubt="amount"),
+    ) == [
+        ("rice", False, "amount", None),
+        ("eggs", False, "presence", None),
+        ("marinara", False, "identity", ["marinara", "salsa"]),
+        ("butter", False, "presence", None),
+        ("milk", True, None, None),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("salsa or marinara?", ["salsa", "marinara"]),
+        ("Salsa (or marinara)", ["Salsa", "marinara"]),
+        ("salsa/marinara", ["salsa", "marinara"]),
+        ("salsa, pesto, or marinara", ["salsa", "pesto", "marinara"]),
+        ("salsa, pesto, marinara or ketchup", ["salsa", "pesto", "marinara"]),
+        (
+            "chicken thighs, bone-in or boneless",
+            ["chicken thighs, bone-in", "chicken thighs, boneless"],
+        ),
+    ],
+)
+def test_a_choice_in_the_name_becomes_options(name, expected):
+    # Even when Claude marks it sure, a name that is a choice has to be asked.
+    assert questions(item(name)) == [(expected[0], False, "identity", expected)]
+
+
+@pytest.mark.parametrize("name", ["milk, 2%", "1/2 gallon milk", "chicken w/ rice", "oregano"])
+def test_ordinary_names_are_not_split(name):
+    assert questions(item(name)) == [(name, True, None, None)]
+
+
+def test_identity_options_are_tidied():
+    assert questions(
+        # The name joins the options, repeats go, and A2 shows at most three.
+        item("salsa", sure=False, doubt="identity", alternatives=["Salsa", " pico ", "dip", "x"]),
+        # One option is no choice, so it asks whether they have it.
+        item("pesto", sure=False, doubt="identity", alternatives=["pesto"]),
+        item("hummus", sure=False, doubt="identity", alternatives=None),
+        # Options without a doubt still make it a choice.
+        item("rice", sure=False, alternatives=["quinoa"]),
+        item("bread?", sure=False, doubt="presence"),
+    ) == [
+        ("salsa", False, "identity", ["salsa", "pico", "dip"]),
+        ("pesto", False, "presence", None),
+        ("hummus", False, "presence", None),
+        ("rice", False, "identity", ["rice", "quinoa"]),
+        ("bread", False, "presence", None),
+    ]

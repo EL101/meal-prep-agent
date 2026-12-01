@@ -8,7 +8,7 @@ was paid, which the plan job uses as that store's price (see `pricing.receipt_pa
 import base64
 import logging
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 
 import anthropic
 from pydantic import BaseModel, Field
@@ -37,6 +37,15 @@ class ScannedItem(BaseModel):
     )
     sure: bool = Field(
         description="False when the item is partly hidden, blurry, or could be something else"
+    )
+    doubt: Literal["presence", "identity", "amount"] | None = Field(
+        description="Only when sure is false, what you're unsure of: 'presence' (it may not "
+        "be there), 'identity' (it's one of a few foods), 'amount' (it's there, the amount "
+        "is a guess). Null when sure is true"
+    )
+    alternatives: list[str] | None = Field(
+        description="Only when doubt is 'identity': the 2 or 3 foods it could be, most likely "
+        "first, each a plain grocery name. Null otherwise"
     )
     note: str = Field(
         description="Short detail to help the user check it, e.g. 'in the crisper drawer', "
@@ -91,6 +100,10 @@ is "ground beef, 80% lean".
 towels, soap).
 - Set sure to false for anything partly hidden, blurry, ambiguous, or a guess from packaging; \
 the user will confirm those. Receipt lines you can read clearly are sure.
+- For each unsure item, set doubt to the one question the user should answer. 'identity' when \
+it could be one of a few foods: name is the most likely one and alternatives lists 2 or 3 \
+options, that one first. 'amount' when the food is clearly there but the quantity is a guess. \
+'presence' otherwise. Never put "or", "/" or "?" in name; use alternatives instead.
 - quantity and unit: what's there now. For a fridge, estimate ("about half a block"). For a \
 receipt, what was bought.
 - Prices only come from receipts: price_cents is the line total in cents, package_count how \

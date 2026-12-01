@@ -8,6 +8,7 @@ reach a plan once the user confirms them there.
 import asyncio
 import logging
 import math
+import re
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -109,12 +110,65 @@ async def get_scan(session: AsyncSession, user: User, scan_id: uuid.UUID) -> Inv
     return scan
 
 
+DOUBTS = ("presence", "identity", "amount")
+MAX_ALTERNATIVES = 3
+# Splits a name Claude wrote as a choice: "salsa or marinara", "salsa / marinara". A slash
+# only splits words, so "1/2" and "w/" stay put.
+_OR = re.compile(r"\s+or\s+|(?<=[^\W\d]{3})\s*/\s*(?=[^\W\d]{3})", re.IGNORECASE)
+
+
+def _plain(name: str) -> str:
+    return " ".join(name.split()).strip(" ?.,()[]")[:100]
+
+
+def _split_name(name: str) -> list[str]:
+    """A name Claude wrote as a choice ("salsa or marinara?"), as its options; else [].
+
+    "salsa, pesto, or marinara" and "salsa, pesto, marinara or ketchup" are lists, but one
+    comma before the choice qualifies a food: "chicken thighs, bone-in or boneless".
+    """
+    text = name.replace("(", " ").replace(")", " ").replace("?", " ")
+    parts = _OR.split(text)
+    if len(parts) < 2:
+        return []
+    first = parts[0]
+    if first.rstrip().endswith(",") or first.count(",") >= 2:
+        parts = [*first.split(","), *parts[1:]]
+    elif "," in first:
+        food, qualifier = first.rsplit(",", 1)
+        parts = [f"{food}, {_plain(p)}" for p in [qualifier, *parts[1:]]]
+    options = list(dict.fromkeys(p for p in map(_plain, parts) if p))
+    return options if len(options) >= 2 else []
+
+
+def _question(item, name: str) -> tuple[str, str | None, list[str] | None]:
+    """The item's name, and for an unsure one what A2 asks: (name, doubt, alternatives).
+
+    Claude can still write a choice into the name or leave doubt out; this turns whatever it
+    returns into one of the three questions A2 knows how to ask.
+    """
+    split = _split_name(name)
+    if split:
+        return split[0], "identity", split[:MAX_ALTERNATIVES]
+    name = _plain(name)
+    if item.sure:
+        return name, None, None
+    if item.doubt in ("presence", "amount"):
+        return name, item.doubt, None
+    options = [_plain(a) for a in item.alternatives or [] if isinstance(a, str)]
+    options = list(dict.fromkeys(o for o in [name, *options] if o))
+    options = list({o.casefold(): o for o in reversed(options)}.values())[::-1]
+    if len(options) >= 2:
+        return name, "identity", options[:MAX_ALTERNATIVES]
+    return name, "presence", None
+
+
 def clean_items(result: KitchenScanResult, photos: list[dict]) -> list[dict]:
     """Claude's items as stored on the scan: tidied, with prices only from receipt photos."""
     items: list[dict] = []
     seen: set[str] = set()
     for item in result.items:
-        name = " ".join(item.name.split())[:100]
+        name, doubt, alternatives = _question(item, item.name)
         if not name or name.casefold() in seen:
             continue
         seen.add(name.casefold())
@@ -128,7 +182,9 @@ def clean_items(result: KitchenScanResult, photos: list[dict]) -> list[dict]:
             "name": name,
             "quantity": round(quantity, 2) if quantity is not None else None,
             "unit": unit,
-            "sure": bool(item.sure),
+            "sure": doubt is None,
+            "doubt": doubt,
+            "alternatives": alternatives,
             "note": " ".join(item.note.split())[:120],
             "source": source,
             "price_cents": None,
