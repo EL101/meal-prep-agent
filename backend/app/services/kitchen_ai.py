@@ -8,12 +8,12 @@ was paid, which the plan job uses as that store's price (see `pricing.receipt_pa
 import base64
 import logging
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Protocol
 
 import anthropic
 from pydantic import BaseModel, Field
 
-from app.models.inventory_scan import PhotoKind
+from app.models.inventory_scan import Doubt, PhotoKind
 from app.services.pricing import bls_catalog
 
 logger = logging.getLogger(__name__)
@@ -38,7 +38,7 @@ class ScannedItem(BaseModel):
     sure: bool = Field(
         description="False when the item is partly hidden, blurry, or could be something else"
     )
-    doubt: Literal["presence", "identity", "amount"] | None = Field(
+    doubt: Doubt | None = Field(
         description="Only when sure is false, what you're unsure of: 'presence' (it may not "
         "be there), 'identity' (it's one of a few foods), 'amount' (it's there, the amount "
         "is a guess). Null when sure is true"

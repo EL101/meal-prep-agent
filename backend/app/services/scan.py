@@ -17,7 +17,7 @@ from typing import Protocol
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
-from app.models.inventory_scan import InventoryScan, PhotoKind, ScanStatus
+from app.models.inventory_scan import Doubt, InventoryScan, PhotoKind, ScanStatus
 from app.models.user import User
 from app.repositories.inventory_scan import InventoryScanRepository
 from app.services.kitchen_ai import KitchenReader, KitchenScanResult, ScanError, ScanPhoto
@@ -110,7 +110,6 @@ async def get_scan(session: AsyncSession, user: User, scan_id: uuid.UUID) -> Inv
     return scan
 
 
-DOUBTS = ("presence", "identity", "amount")
 MAX_ALTERNATIVES = 3
 # Splits a name Claude wrote as a choice: "salsa or marinara", "salsa / marinara". A slash
 # only splits words, so "1/2" and "w/" stay put.
@@ -141,7 +140,7 @@ def _split_name(name: str) -> list[str]:
     return options if len(options) >= 2 else []
 
 
-def _question(item, name: str) -> tuple[str, str | None, list[str] | None]:
+def _question(item, name: str) -> tuple[str, Doubt | None, list[str] | None]:
     """The item's name, and for an unsure one what A2 asks: (name, doubt, alternatives).
 
     Claude can still write a choice into the name or leave doubt out; this turns whatever it
@@ -149,18 +148,18 @@ def _question(item, name: str) -> tuple[str, str | None, list[str] | None]:
     """
     split = _split_name(name)
     if split:
-        return split[0], "identity", split[:MAX_ALTERNATIVES]
+        return split[0], Doubt.IDENTITY, split[:MAX_ALTERNATIVES]
     name = _plain(name)
     if item.sure:
         return name, None, None
-    if item.doubt in ("presence", "amount"):
+    if item.doubt in (Doubt.PRESENCE, Doubt.AMOUNT):
         return name, item.doubt, None
     options = [_plain(a) for a in item.alternatives or [] if isinstance(a, str)]
     options = list(dict.fromkeys(o for o in [name, *options] if o))
     options = list({o.casefold(): o for o in reversed(options)}.values())[::-1]
     if len(options) >= 2:
-        return name, "identity", options[:MAX_ALTERNATIVES]
-    return name, "presence", None
+        return name, Doubt.IDENTITY, options[:MAX_ALTERNATIVES]
+    return name, Doubt.PRESENCE, None
 
 
 def clean_items(result: KitchenScanResult, photos: list[dict]) -> list[dict]:

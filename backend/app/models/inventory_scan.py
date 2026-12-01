@@ -20,6 +20,14 @@ class PhotoKind(StrEnum):
     FRIDGE = "fridge"
 
 
+class Doubt(StrEnum):
+    """What Claude is unsure of about an item, so A2 knows which question to ask."""
+
+    PRESENCE = "presence"  # It may not be there: Have it / Don't have it.
+    IDENTITY = "identity"  # It's one of a few foods: a chip per option, or Neither.
+    AMOUNT = "amount"  # It's there, the amount is a guess: a quantity stepper.
+
+
 class InventoryScan(Base):
     """Up to 5 receipt or fridge photos from A1, and the items Claude read from them (A2).
 

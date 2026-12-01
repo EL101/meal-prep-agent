@@ -2,9 +2,10 @@
 
 import uuid
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.inventory_scan import Doubt
 
 
 class ScanPhotoRead(BaseModel):
@@ -20,7 +21,7 @@ class ScanItemRead(BaseModel):
     sure: bool
     # For an unsure item, the question A2 asks: "presence" (have it or not), "identity" (which
     # of `alternatives` it is) or "amount" (how much). Null for sure items and older scans.
-    doubt: Literal["presence", "identity", "amount"] | None = None
+    doubt: Doubt | None = None
     alternatives: list[str] | None = None
     note: str
     # "receipt" or "fridge": the kind of photo it was found in.
