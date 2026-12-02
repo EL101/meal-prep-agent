@@ -85,9 +85,12 @@ async def read_current_plan(
 
 
 @router.get("/{plan_id}", response_model=PlanRead)
-async def read_plan(plan_id: uuid.UUID, user: CurrentUserDep, session: SessionDep) -> PlanRead:
+async def read_plan(
+    plan_id: uuid.UUID, user: CurrentUserDep, session: SessionDep, settings: SettingsDep
+) -> PlanRead:
     try:
-        return PlanRead.model_validate(await plan_service.get_plan(session, user, plan_id))
+        plan = await plan_service.get_plan(session, user, plan_id, settings)
+        return PlanRead.model_validate(plan)
     except plan_service.PlanNotFoundError:
         raise _NOT_FOUND from None
 

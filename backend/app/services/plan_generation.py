@@ -790,7 +790,9 @@ async def generate_plan(
     # A deadline can interrupt the price refresh mid-transaction; start clean before saving.
     await session.rollback()
     plan = await repo.get_with_children(plan_id)
-    if plan is None:
+    if plan is None or plan.status != PlanStatus.PENDING:
+        # Gone, or failed as lost while this ran (see plan._fail_lost_plans).
+        logger.info("plan %s is no longer pending; not saving", plan_id)
         return
     plan.claude_input_tokens = generator.drafter.input_tokens
     plan.claude_output_tokens = generator.drafter.output_tokens

@@ -631,3 +631,53 @@ def test_replan_with_edited_answers(client, unlimited_token):
         headers=auth(unlimited_token),
     )
     assert resp.status_code == 422
+
+
+def age_plan(client, plan_id: str, by: timedelta) -> None:
+    async def run():
+        async with client.sessionmaker() as session:
+            plan = await session.get(MealPlan, uuid.UUID(plan_id))
+            plan.created_at -= by
+            await session.commit()
+
+    client.portal.call(run)
+
+
+LOST = timedelta(seconds=Settings().plan_deadline_seconds) + plan_service.STALE_PLAN_GRACE
+
+
+def test_a_lost_replan_fails_and_stops_blocking_the_week(client, unlimited_token):
+    plan = make_plan(client, unlimited_token)
+    url = f"/plans/{plan['id']}/replan"
+    lost = client.post(url, json={"tz": TZ}, headers=auth(unlimited_token)).json()
+    client.plan_queue.plan_ids.clear()  # The worker never ran it.
+
+    # Still within its deadline: the app keeps waiting.
+    age_plan(client, lost["id"], LOST - timedelta(minutes=1))
+    read = client.get(f"/plans/{lost['id']}", headers=auth(unlimited_token)).json()
+    assert read["status"] == "pending"
+
+    # Past it: the app is told, and the user can re-plan again.
+    age_plan(client, lost["id"], timedelta(minutes=2))
+    read = client.get(f"/plans/{lost['id']}", headers=auth(unlimited_token)).json()
+    assert read["status"] == "failed"
+    assert read["error"] == plan_service.STALE_PLAN_ERROR
+    again = client.post(url, json={"tz": TZ}, headers=auth(unlimited_token))
+    assert again.status_code == 202, again.text
+
+
+def test_a_lost_plan_frees_the_quota(client, user_token):
+    lost = client.post("/plans", json=plan_body(), headers=auth(user_token)).json()
+    client.plan_queue.plan_ids.clear()
+    age_plan(client, lost["id"], LOST + timedelta(minutes=1))
+    resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    assert resp.status_code == 202, resp.text
+
+
+def test_a_job_that_ends_after_its_plan_was_failed_as_lost_saves_nothing(client, user_token):
+    lost = client.post("/plans", json=plan_body(), headers=auth(user_token)).json()
+    age_plan(client, lost["id"], LOST + timedelta(minutes=1))
+    assert client.get(f"/plans/{lost['id']}", headers=auth(user_token)).json()["status"] == "failed"
+    run_plan_jobs(client)  # The slow job finally runs.
+    read = client.get(f"/plans/{lost['id']}", headers=auth(user_token)).json()
+    assert read["status"] == "failed" and read["meals"] == []

@@ -67,6 +67,26 @@ class Quota:
         return self.remaining == 0
 
 
+# How long past its deadline a pending plan can be before its job counts as lost: a worker that
+# was down or restarted mid-plan. The job always ends a plan by its deadline otherwise.
+STALE_PLAN_GRACE = timedelta(minutes=5)
+STALE_PLAN_ERROR = "We couldn't finish this plan. Try again."
+
+
+async def _fail_lost_plans(
+    session: AsyncSession, user: User, settings: Settings, now: datetime
+) -> None:
+    """Fail the user's plans whose job was lost, so they stop blocking the week and the quota
+    and the app stops waiting on them. Done on read, since the worker may be what's down."""
+    cutoff = now - timedelta(seconds=settings.plan_deadline_seconds) - STALE_PLAN_GRACE
+    failed = await MealPlanRepository(session).fail_pending_created_before(
+        user.id, cutoff, STALE_PLAN_ERROR
+    )
+    if failed:
+        logger.warning("failed %d plans of user %s whose job was lost", failed, user.id)
+        await session.commit()
+
+
 def target_week(tz: str, now: datetime) -> date:
     """The week a new plan is for: the one starting next Sunday, or today on a Sunday."""
     return week_start_on_or_after(local_today(tz, now))
@@ -107,6 +127,7 @@ async def request_plan(
     """
     now = now or datetime.now(UTC)
     await _check_scans(session, user, request.scan_ids)
+    await _fail_lost_plans(session, user, settings, now)
     # Hold the user's row so two requests at once can't both pass the quota check.
     await UserRepository(session).lock(user.id)
     quota = await get_quota(session, user, settings, request.tz, now)
@@ -158,6 +179,7 @@ async def replan(
     counts toward the week like any other, and the old one stays as it was.
     """
     now = now or datetime.now(UTC)
+    await _fail_lost_plans(session, user, settings, now)
     await UserRepository(session).lock(user.id)
     repo = MealPlanRepository(session)
     source = await repo.get_for_user(plan_id, user.id)
@@ -209,7 +231,14 @@ async def _save_and_queue(
     return reloaded
 
 
-async def get_plan(session: AsyncSession, user: User, plan_id: uuid.UUID) -> MealPlan:
+async def get_plan(
+    session: AsyncSession,
+    user: User,
+    plan_id: uuid.UUID,
+    settings: Settings,
+    now: datetime | None = None,
+) -> MealPlan:
+    await _fail_lost_plans(session, user, settings, now or datetime.now(UTC))
     plan = await MealPlanRepository(session).get_for_user(plan_id, user.id)
     if plan is None:
         raise PlanNotFoundError

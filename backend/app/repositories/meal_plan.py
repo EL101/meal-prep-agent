@@ -1,7 +1,7 @@
 import uuid
-from datetime import date
+from datetime import date, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import selectinload
 
 from app.models.meal_plan import MealPlan, PlanStatus
@@ -37,6 +37,21 @@ class MealPlanRepository(BaseRepository[MealPlan]):
             .execution_options(populate_existing=True)
         )
         return result.scalar_one_or_none()
+
+    async def fail_pending_created_before(
+        self, user_id: uuid.UUID, cutoff: datetime, error: str
+    ) -> int:
+        """Mark the user's plans pending since before `cutoff` failed. Returns how many."""
+        result = await self.session.execute(
+            update(MealPlan)
+            .where(
+                MealPlan.user_id == user_id,
+                MealPlan.status == PlanStatus.PENDING,
+                MealPlan.created_at < cutoff,
+            )
+            .values(status=PlanStatus.FAILED, error=error)
+        )
+        return result.rowcount
 
     async def latest_for_user(
         self, user_id: uuid.UUID, *, status: PlanStatus | None = None, with_children: bool = False
