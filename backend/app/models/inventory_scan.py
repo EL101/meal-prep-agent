@@ -26,6 +26,9 @@ class Doubt(StrEnum):
     PRESENCE = "presence"  # It may not be there: Have it / Don't have it.
     IDENTITY = "identity"  # It's one of a few foods: a chip per option, or Neither.
     AMOUNT = "amount"  # It's there, the amount is a guess: a quantity stepper.
+    # A receipt line whose package size is a guess (its barcode found no size): "Rice, about
+    # 5 lb?" with a stepper. Set by the scan job (see package_sizes), never by Claude.
+    SIZE = "size"
 
 
 class InventoryScan(Base):

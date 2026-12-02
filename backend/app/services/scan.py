@@ -22,6 +22,7 @@ from app.models.inventory_scan import Doubt, InventoryScan, PhotoKind, ScanStatu
 from app.models.user import User
 from app.repositories.inventory_scan import InventoryScanRepository
 from app.services.kitchen_ai import KitchenReader, KitchenScanResult, ScanError, ScanPhoto
+from app.services.package_sizes import NoPackageSizes, PackageSizeSource, apply_package_sizes
 from app.services.photo_storage import (
     MAX_PHOTO_BYTES,
     PhotoStorage,
@@ -164,7 +165,9 @@ def _question(item, name: str) -> tuple[str, Doubt | None, list[str] | None]:
         return name, Doubt.PRESENCE, None
     if item.sure:
         return name, None, None
-    if item.doubt in (Doubt.PRESENCE, Doubt.AMOUNT):
+    if item.doubt in (Doubt.AMOUNT, Doubt.SIZE):
+        return name, Doubt.AMOUNT, None
+    if item.doubt == Doubt.PRESENCE:
         return name, item.doubt, None
     options = [_plain(a) for a in item.alternatives or [] if isinstance(a, str)]
     options = list(dict.fromkeys(o for o in [name, *options] if o))
@@ -202,6 +205,9 @@ def clean_items(result: KitchenScanResult, photos: list[dict]) -> list[dict]:
             "package_count": None,
             "package_grams": None,
             "price_key": None,
+            "upc": None,
+            # Where the package size came from; see package_sizes.SizeSource.
+            "size_source": None,
         }
         if source == PhotoKind.RECEIPT and item.price_cents and 0 < item.price_cents < 100_000:
             entry["price_cents"] = int(item.price_cents)
@@ -210,6 +216,8 @@ def clean_items(result: KitchenScanResult, photos: list[dict]) -> list[dict]:
             grams = item.package_grams
             entry["package_grams"] = grams if grams and 0 < grams <= 50_000 else None
             entry["price_key"] = item.price_key if item.price_key in bls_items() else None
+            upc = "".join(c for c in item.upc or "" if c.isdigit())
+            entry["upc"] = upc if 8 <= len(upc) <= 14 else None
         items.append(entry)
         if len(items) >= MAX_ITEMS:
             break
@@ -222,6 +230,7 @@ async def read_scan(
     reader: KitchenReader,
     storage: PhotoStorage,
     settings: Settings,
+    sizes: PackageSizeSource | None = None,
 ) -> None:
     """Fill in a pending scan's items, or mark it failed with a message for the user."""
     repo = InventoryScanRepository(session)
@@ -259,6 +268,13 @@ async def read_scan(
     except Exception:
         logger.exception("scan %s failed", scan_id)
         error = "Something went wrong reading your photos. Try again."
+
+    if items is not None:
+        # Package sizes from the receipt's barcodes: best effort, with their own time limit.
+        try:
+            await apply_package_sizes(items, sizes or NoPackageSizes(), store_name, scan_id)
+        except Exception:
+            logger.exception("scan %s: package sizes failed; keeping Claude's guesses", scan_id)
 
     scan = await repo.get_pending_for_update(scan_id)
     if scan is None:
@@ -326,6 +342,7 @@ async def run_scan_job(
     make_reader: Callable[[], KitchenReader],
     make_storage: Callable[[], PhotoStorage],
     settings: Settings,
+    sizes: PackageSizeSource | None = None,
 ) -> None:
     async with sessionmaker() as session:
         try:
@@ -338,4 +355,4 @@ async def run_scan_job(
                 scan.error = str(e) if isinstance(e, ScanError) else "Photo storage isn't set up."
                 await session.commit()
             return
-        await read_scan(session, scan_id, reader, storage, settings)
+        await read_scan(session, scan_id, reader, storage, settings, sizes)

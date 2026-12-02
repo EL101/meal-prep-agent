@@ -329,7 +329,8 @@ function choiceTitle(options: string[]): string {
 
 /**
  * One "Not sure about these" item, asked the way Claude was unsure: which food it is (a chip per
- * option, or Neither), how much there is (a stepper), or whether it's there at all.
+ * option, or Neither), how much there is or a receipt package's size (a stepper), or whether
+ * it's there at all.
  */
 function UnsureRow({
   item,
@@ -342,7 +343,9 @@ function UnsureRow({
 }) {
   const alternatives = item.alternatives ?? [];
   const options = item.doubt === 'identity' && alternatives.length > 1 ? alternatives : null;
-  const amount = item.doubt === 'amount';
+  // A guessed package size is asked like an amount, with the guess in the question.
+  const size = item.doubt === 'size' && !!item.unit;
+  const amount = item.doubt === 'amount' || size;
   const had = item.answer === 'have';
   const quantity = formatQuantity(item);
   const step = (direction: 1 | -1) =>
@@ -350,6 +353,7 @@ function UnsureRow({
 
   let title = `${item.name}?`;
   if (options) title = choiceTitle(options);
+  else if (size) title = had ? `${item.name}, ${quantity}` : `${item.name}, about ${quantity}?`;
   else if (amount) title = `How much ${item.name}?`;
   // The amount is the question, so the note only gives the detail.
   const detail = amount ? item.note : [options ? '' : quantity, item.note].filter(Boolean).join(', ');

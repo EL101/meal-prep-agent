@@ -64,6 +64,10 @@ class ScannedItem(BaseModel):
     price_key: str | None = Field(
         description="Receipt items only: the price catalog key this item is, if it is one; else null"
     )
+    upc: str | None = Field(
+        description="Receipt items only: the item code (UPC) printed on the line, digits only, "
+        "exactly as printed, leading zeros included; null if the line has none or it's unreadable"
+    )
 
 
 class KitchenScanResult(BaseModel):
@@ -110,6 +114,11 @@ receipt, what was bought.
 - Prices only come from receipts: price_cents is the line total in cents, package_count how \
 many packages it paid for, package_grams your estimate of one package's weight. Leave all three \
 null for fridge and pantry items.
+- upc: many receipts print each item's code (UPC), usually 10 to 13 digits beside the name. \
+Copy it digit for digit, leading zeros included, so the planner can look up the package size. \
+Null when the line has none or a digit is unreadable; never guess digits. Don't use the \
+short produce codes (4 or 5 digits).
+- doubt is never 'size'.
 - price_key: for a receipt item that is one of the price catalog items below, its key (plain \
 "BANANAS" is bananas; "chicken breast, boneless" is chicken_breast; organic or flavored \
 versions are not). Null otherwise, and for fridge and pantry items.
