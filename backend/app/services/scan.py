@@ -112,8 +112,9 @@ async def get_scan(session: AsyncSession, user: User, scan_id: uuid.UUID) -> Inv
 
 
 MAX_ALTERNATIVES = 3
-# A name Claude wrote as a choice: "salsa or marinara", or single words joined by slashes,
-# "salsa/marinara". "tomato/basil sauce", "1/2 gallon milk" and "w/" are names, not choices.
+# A name Claude wrote as a choice: "salsa or marinara", or, on an unsure item, single words
+# joined by slashes, "salsa/marinara". "tomato/basil sauce", "1/2 gallon milk" and "w/" are
+# names, not choices.
 _OR = re.compile(r"\s+or\s+", re.IGNORECASE)
 _SLASHED = re.compile(r"[^\W\d]{3,}(?:\s*/\s*[^\W\d]{3,})+")
 
@@ -122,7 +123,7 @@ def _plain(name: str) -> str:
     return " ".join(name.split()).strip(" ?.,()[]")[:100]
 
 
-def _choice(name: str) -> list[str] | None:
+def _choice(name: str, sure: bool) -> list[str] | None:
     """A name Claude wrote as a choice, as its options. None when it isn't a choice, and []
     when it is one that can't be split safely.
 
@@ -131,7 +132,9 @@ def _choice(name: str) -> list[str] | None:
     isn't split.
     """
     text = " ".join(name.replace("(", " ").replace(")", " ").replace("?", " ").split())
-    if _SLASHED.fullmatch(text):
+    # "salsa/marinara" from an unsure item is a choice; from a sure one, like "tomato/basil",
+    # it's one food's name.
+    if not sure and _SLASHED.fullmatch(text):
         parts = text.split("/")
     else:
         parts = _OR.split(text)
@@ -152,7 +155,7 @@ def _question(item, name: str) -> tuple[str, Doubt | None, list[str] | None]:
     Claude can still write a choice into the name or leave doubt out; this turns whatever it
     returns into one of the three questions A2 knows how to ask.
     """
-    options = _choice(name)
+    options = _choice(name, item.sure)
     if options:
         return options[0], Doubt.IDENTITY, options[:MAX_ALTERNATIVES]
     name = _plain(name)

@@ -43,6 +43,8 @@ def token(settings) -> str:
         ("JOE'S CORNER MARKET 22 MAIN ST", "joes corner", "Joe's Corner Market"),
         ("Fresh 4-You #12", "fresh 4 you", "Fresh 4-You"),
         ("FRESH 4 YOU 0123", "fresh 4 you", "Fresh 4 You"),
+        ("Fresh Corner-12", "fresh corner", "Fresh Corner"),
+        ("FRESH CORNER#12 MAIN ST", "fresh corner", "Fresh Corner"),
     ],
 )
 def test_store_key_matches_receipts_to_typed_stores(name, key, label):

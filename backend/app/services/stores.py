@@ -107,18 +107,23 @@ def store_label(name: str) -> str:
     chain = _chain(tokens)
     if chain is not None:
         return chain[0]
+    # The same tokens and rule as store_key, so a suggestion's key is the key of what it came
+    # from: "Fresh 4-You #12" keeps "4-You", and "Fresh Corner-12" keeps "Corner".
     kept: list[str] = []
     seen = 0
     for word in name.split():
-        # The same tokens and rule as store_key, so a suggestion's key is the key of what it
-        # came from: "Fresh 4-You #12" keeps "4-You", whose tokens are "4" and "you".
-        tokens = _normalize(word)
-        if not tokens and kept:
+        end = None
+        for token in re.finditer(r"[^\W_]+", word):
+            if _ends_name(token.group(), seen > 0):
+                end = token.start()
+                break
+            seen += 1
+        if end is None:
+            kept.append(word)
             continue
-        if any(_ends_name(t, seen + i > 0) for i, t in enumerate(re.findall(r"[^\W_]+", word))):
-            break
-        kept.append(word)
-        seen += len(tokens)
+        if part := word[:end].rstrip("-#/.,_ "):
+            kept.append(part)
+        break
     label = " ".join(kept)[:100]
     # Receipts print in capitals; "JOE'S MARKET" reads better as "Joe's Market".
     return " ".join(w.capitalize() for w in label.split()) if label.isupper() else label

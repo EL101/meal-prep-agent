@@ -618,10 +618,8 @@ def test_unsure_items_get_one_of_three_questions():
     [
         ("salsa or marinara?", ["salsa", "marinara"]),
         ("Salsa (or marinara)", ["Salsa", "marinara"]),
-        ("salsa/marinara", ["salsa", "marinara"]),
         ("salsa, pesto, or marinara", ["salsa", "pesto", "marinara"]),
         ("salsa, pesto, marinara or ketchup", ["salsa", "pesto", "marinara"]),
-        ("salsa / marinara / pesto", ["salsa", "marinara", "pesto"]),
     ],
 )
 def test_a_choice_in_the_name_becomes_options(name, expected):
@@ -631,10 +629,29 @@ def test_a_choice_in_the_name_becomes_options(name, expected):
 
 @pytest.mark.parametrize(
     "name",
-    ["milk, 2%", "1/2 gallon milk", "chicken w/ rice", "oregano", "tomato/basil sauce"],
+    [
+        "milk, 2%",
+        "1/2 gallon milk",
+        "chicken w/ rice",
+        "oregano",
+        "tomato/basil sauce",
+        # A slash on a sure item is part of the name: one flavor, not a choice.
+        "tomato/basil",
+    ],
 )
 def test_ordinary_names_are_not_split(name):
     assert questions(item(name)) == [(name, True, None, None)]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("salsa/marinara", ["salsa", "marinara"]),
+        ("salsa / marinara / pesto", ["salsa", "marinara", "pesto"]),
+    ],
+)
+def test_a_slash_on_an_unsure_item_becomes_options(name, expected):
+    assert questions(item(name, sure=False)) == [(expected[0], False, "identity", expected)]
 
 
 @pytest.mark.parametrize(
