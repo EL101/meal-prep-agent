@@ -29,7 +29,7 @@ One-time Railway setup:
 3. In GitHub → Settings → Secrets and variables → Actions, add the secret `RAILWAY_TOKEN` (the token) and the variable `RAILWAY_SERVICE` (the service name).
 
 Plan generation (one time):
-1. Set `ANTHROPIC_API_KEY` on the backend service, and `USDA_API_KEY` ([free key](https://fdc.nal.usda.gov/api-key-signup)) for USDA nutrition. Without the USDA key, nutrition comes from Claude's estimates.
+1. Set `ANTHROPIC_API_KEY` on the backend service, and `USDA_API_KEY` ([free key](https://fdc.nal.usda.gov/api-key-signup)) for USDA nutrition. A fast model (`ANTHROPIC_FAST_MODEL`, Claude Haiku 5.5 by default) matches each ingredient to its USDA entry. Without the USDA key, nutrition comes from Claude's estimates.
 2. Add a Redis database to the Railway project, and set `REDIS_URL` on the backend service to its URL.
 3. Add a second, empty service for the worker. Leave its **Root Directory** empty like the API's. Under **Deploy**, set **Custom Start Command** to `arq app.worker.WorkerSettings`, leave **Healthcheck Path** empty (the worker serves no HTTP), and set the restart policy to **On Failure**. It builds the same image as the API. Give it the same `DATABASE_URL`, `REDIS_URL`, `ANTHROPIC_API_KEY` and `USDA_API_KEY`.
 4. Add the GitHub Actions variable `RAILWAY_WORKER_SERVICE` (the worker's service name) so pushes to `main` deploy it too.

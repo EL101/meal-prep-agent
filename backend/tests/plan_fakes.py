@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 from app.models.grocery_item import GroceryCategory
 from app.schemas.plan import Equipment
-from app.services.nutrition import Nutrients
+from app.services.nutrition import Nutrients, NutritionLookup
 from app.services.recipe_ai import (
     DraftIngredient,
     DraftRecipe,
@@ -122,7 +122,9 @@ class FakeNutrition:
     def __init__(self, table: dict[str, Nutrients] | None = None) -> None:
         self.table = table or {}
         self.lookups: list[str] = []
+        self.timeouts: list[float] = []
 
-    async def lookup(self, name: str) -> Nutrients | None:
-        self.lookups.append(name)
-        return self.table.get(name)
+    async def lookup_many(self, names, timeout) -> NutritionLookup:
+        self.lookups.extend(names)
+        self.timeouts.append(timeout)
+        return NutritionLookup({n: self.table.get(n) for n in names})

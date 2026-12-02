@@ -16,7 +16,13 @@ from app.config import Settings
 from app.db import SessionLocal
 from app.services.kitchen_ai import ClaudeKitchenReader
 from app.services.kroger import kroger_client
-from app.services.nutrition import NoNutritionSource, NutritionSource, UsdaNutrition
+from app.services.nutrition import (
+    MatchedNutrition,
+    NoNutritionSource,
+    NutritionSource,
+    UsdaNutrition,
+)
+from app.services.nutrition_ai import ClaudeNutritionMatcher
 from app.services.photo_storage import SupabasePhotoStorage
 from app.services.plan_generation import PlanGenerator, run_plan_job
 from app.services.price_refresh import refresh_if_stale
@@ -36,12 +42,21 @@ class PlanJobQueue(Protocol):
 
 
 def nutrition_source(settings: Settings) -> NutritionSource:
-    return UsdaNutrition(settings.usda_api_key) if settings.usda_api_key else NoNutritionSource()
+    if not settings.usda_api_key or not settings.anthropic_api_key:
+        return NoNutritionSource()
+    return MatchedNutrition(
+        UsdaNutrition(settings.usda_api_key),
+        ClaudeNutritionMatcher(settings.anthropic_api_key, settings.anthropic_fast_model),
+    )
 
 
 def build_generator(settings: Settings, nutrition: NutritionSource) -> PlanGenerator:
     """A generator with its own Claude client, so token counts are per plan."""
-    drafter = ClaudeRecipeDrafter(settings.anthropic_api_key, settings.anthropic_model)
+    drafter = ClaudeRecipeDrafter(
+        settings.anthropic_api_key,
+        settings.anthropic_model,
+        fast_model=settings.anthropic_fast_model,
+    )
     return PlanGenerator(
         drafter,
         nutrition,

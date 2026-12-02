@@ -196,27 +196,43 @@ def _brief_prompt(brief: RecipeBrief) -> str:
 
 
 class ClaudeRecipeDrafter:
-    def __init__(self, api_key: str, model: str, client: anthropic.AsyncAnthropic | None = None):
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        client: anthropic.AsyncAnthropic | None = None,
+        fast_model: str | None = None,
+    ):
         if not api_key and client is None:
             raise PlanGenerationError("Plan generation isn't set up yet (no Anthropic key).")
         self._client = client or anthropic.AsyncAnthropic(api_key=api_key)
         self._model = model
+        # Reading the request is lookup work; the main model writes the recipes.
+        self._fast_model = fast_model or model
         self.input_tokens = 0
         self.output_tokens = 0
 
-    async def _parse[T: BaseModel](self, system: str, prompt: str, output: type[T]) -> T:
+    async def _parse[T: BaseModel](
+        self, system: str, prompt: str, output: type[T], *, fast: bool = False
+    ) -> T:
+        model = self._fast_model if fast else self._model
+        # On a policy decline, the API retries the request on a fallback model. Haiku has no
+        # server-side fallback.
+        fallback = (
+            {}
+            if model.startswith("claude-haiku")
+            else {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+        )
         try:
             response = await self._client.beta.messages.parse(
-                model=self._model,
+                model=model,
                 max_tokens=16000,
                 system=system,
                 messages=[{"role": "user", "content": prompt}],
                 output_format=output,
                 thinking={"type": "adaptive"},
                 output_config={"effort": "medium"},
-                # On a policy decline, the API retries the request on a fallback model.
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
+                **fallback,
             )
         except anthropic.APIError as e:
             logger.exception("Claude call failed")
@@ -236,7 +252,7 @@ class ClaudeRecipeDrafter:
             f"Preferences: {json.dumps(preferences)}\n"
             f"Kitchen items: {json.dumps(inventory)}"
         )
-        return await self._parse(_ANALYZE_SYSTEM, prompt, RequestAnalysis)
+        return await self._parse(_ANALYZE_SYSTEM, prompt, RequestAnalysis, fast=True)
 
     async def draft(self, brief: RecipeBrief) -> list[DraftRecipe]:
         result = await self._parse(_DRAFT_SYSTEM, _brief_prompt(brief), DraftRecipes)
