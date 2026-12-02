@@ -20,6 +20,7 @@ writes only the rest, and the solver keeps each locked meal on its dish.
 import asyncio
 import logging
 import math
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -153,6 +154,11 @@ class PlanGenerator:
         self.drafter = drafter
         self.nutrition = nutrition
         self.settings = settings
+        # One USDA matching budget for the whole plan, so retries can't each spend it.
+        self.match_seconds_left = float(settings.usda_match_seconds)
+        # The fast model's tokens for USDA matching, separate from the drafter's.
+        self.nutrition_input_tokens = 0
+        self.nutrition_output_tokens = 0
         self.solve = solver
         self.latest_prices: dict[str, int] = {}
         # Called with the job's session before prices are read (see price_refresh).
@@ -414,9 +420,15 @@ class PlanGenerator:
         return Attempt(candidate, feedback, fits=not feedback)
 
     async def _nutrition(self, recipes: list[DraftRecipe]) -> tuple[list[int], list[int]]:
-        found = await self.nutrition.lookup_many(
-            [ing.name for recipe in recipes for ing in recipe.ingredients]
+        started = time.monotonic()
+        lookup = await self.nutrition.lookup_many(
+            [ing.name for recipe in recipes for ing in recipe.ingredients],
+            timeout=self.match_seconds_left,
         )
+        self.match_seconds_left = max(0.0, self.match_seconds_left - (time.monotonic() - started))
+        self.nutrition_input_tokens += lookup.input_tokens
+        self.nutrition_output_tokens += lookup.output_tokens
+        found = lookup.values
         kcal, protein = [], []
         for recipe in recipes:
             k = p = 0.0
@@ -822,12 +834,15 @@ async def generate_plan(
     else:
         _fill_plan(plan, best, notes or [])
     await session.commit()
+    # The plan's token columns are the recipe model's; USDA matching runs on the fast model.
     logger.info(
-        "plan %s %s; claude tokens in=%s out=%s",
+        "plan %s %s; claude tokens in=%s out=%s; usda matching tokens in=%s out=%s",
         plan_id,
         plan.status,
         plan.claude_input_tokens,
         plan.claude_output_tokens,
+        generator.nutrition_input_tokens,
+        generator.nutrition_output_tokens,
     )
 
 

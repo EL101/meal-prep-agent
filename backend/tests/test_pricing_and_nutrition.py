@@ -5,6 +5,7 @@ from app.models.grocery_item import GroceryCategory, PriceSource
 from app.services.nutrition import (
     FdcFood,
     MatchedNutrition,
+    MatchResult,
     Nutrients,
     UsdaNutrition,
     agrees,
@@ -92,8 +93,8 @@ async def test_usda_search_caches_and_survives_errors():
     assert await usda.search("White  Rice") == [rice]
     assert await usda.search("white rice") == [rice]
     # A failed search isn't cached, so it's tried again.
-    assert await usda.search("broken") == []
-    assert await usda.search("broken") == []
+    assert await usda.search("broken") is None
+    assert await usda.search("broken") is None
     assert calls == ["white rice", "broken", "broken"]
 
 
@@ -116,16 +117,21 @@ def test_agrees_flags_matches_far_from_the_estimate(found, estimate, ok):
 
 
 class FakeMatcher:
-    def __init__(self, picks: dict[str, FdcFood | None], fail: bool = False) -> None:
+    def __init__(
+        self, picks: dict[str, FdcFood | None], fail: bool = False, complete: bool = True
+    ) -> None:
         self.picks = picks
         self.fail = fail
+        self.complete = complete
         self.calls: list[list[str]] = []
 
     async def match(self, names, search):
         self.calls.append(names)
         if self.fail:
             raise RuntimeError("down")
-        return {n: self.picks.get(n) for n in names}
+        return MatchResult(
+            {n: self.picks.get(n) for n in names}, self.complete, input_tokens=10, output_tokens=2
+        )
 
 
 @pytest.mark.anyio
@@ -133,16 +139,34 @@ async def test_matched_nutrition_caches_matches_but_not_failures():
     steak = FdcFood(7, "Beef, strip loin, raw", Nutrients(180, 22))
     usda = UsdaNutrition("key")
     matcher = FakeMatcher({"ny strip steak": steak})
-    source = MatchedNutrition(usda, matcher, timeout=5)
-    found = await source.lookup_many(["NY strip steak", "Mystery", "ny  strip steak"])
-    assert found == {"ny strip steak": steak.nutrients, "mystery": None}
-    await source.lookup_many(["NY strip steak", "Mystery", "Onions"])
+    source = MatchedNutrition(usda, matcher)
+    found = await source.lookup_many(["NY strip steak", "Mystery", "ny  strip steak"], timeout=5)
+    assert found.values == {"ny strip steak": steak.nutrients, "mystery": None}
+    assert (found.input_tokens, found.output_tokens) == (10, 2)
+    again = await source.lookup_many(["NY strip steak", "Mystery", "Onions"], timeout=5)
     assert matcher.calls == [["ny strip steak", "mystery"], ["onions"]]
+    assert again.values["ny strip steak"] == steak.nutrients
 
-    broken = MatchedNutrition(usda, FakeMatcher({}, fail=True), timeout=5)
-    assert await broken.lookup_many(["onions"]) == {"onions": None}
-    assert await broken.lookup_many(["onions"]) == {"onions": None}
+    # The matcher raised: nothing is cached.
+    broken = MatchedNutrition(usda, FakeMatcher({}, fail=True))
+    assert (await broken.lookup_many(["onions"], timeout=5)).values == {"onions": None}
+    await broken.lookup_many(["onions"], timeout=5)
     assert len(broken._matcher.calls) == 2
+
+    # A search failed or nothing was recorded: matches are kept, "no match" isn't.
+    partial = FakeMatcher({"ny strip steak": steak}, complete=False)
+    source = MatchedNutrition(usda, partial)
+    await source.lookup_many(["NY strip steak", "garlic"], timeout=5)
+    await source.lookup_many(["NY strip steak", "garlic"], timeout=5)
+    assert partial.calls == [["ny strip steak", "garlic"], ["garlic"]]
+
+
+@pytest.mark.anyio
+async def test_matched_nutrition_without_time_left_uses_only_the_cache():
+    matcher = FakeMatcher({})
+    source = MatchedNutrition(UsdaNutrition("key"), matcher)
+    assert (await source.lookup_many(["garlic"], timeout=0)).values == {"garlic": None}
+    assert matcher.calls == []
 
 
 def test_latest_fetched_price_overrides_the_seed():

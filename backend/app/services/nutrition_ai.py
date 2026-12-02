@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable
 
 import anthropic
 
-from app.services.nutrition import FdcFood, nutrient_key
+from app.services.nutrition import FdcFood, MatchResult, nutrient_key
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +74,9 @@ _RECORD_TOOL = {
 }
 
 
-def _results_text(foods: list[FdcFood]) -> str:
+def _results_text(foods: list[FdcFood] | None) -> str:
+    if foods is None:
+        return "The search failed. Try again, or record null for this ingredient."
     if not foods:
         return "No results."
     return "\n".join(
@@ -88,14 +90,17 @@ class ClaudeNutritionMatcher:
     def __init__(self, api_key: str, model: str, client: anthropic.AsyncAnthropic | None = None):
         self._client = client or anthropic.AsyncAnthropic(api_key=api_key)
         self._model = model
-        self.input_tokens = 0
-        self.output_tokens = 0
 
     async def match(
-        self, names: list[str], search: Callable[[str], Awaitable[list[FdcFood]]]
-    ) -> dict[str, FdcFood | None]:
-        """The USDA entry Claude picked for each name (by `nutrient_key`), or None."""
+        self, names: list[str], search: Callable[[str], Awaitable[list[FdcFood] | None]]
+    ) -> MatchResult:
+        """The USDA entry Claude picked for each name (by `nutrient_key`), or None.
+
+        One matcher serves every plan in a worker, so all state is local to the call.
+        """
         seen: dict[int, FdcFood] = {}
+        searches_failed = False
+        input_tokens = output_tokens = 0
         messages: list[dict] = [
             {"role": "user", "content": "Ingredients:\n" + "\n".join(f"- {n}" for n in names)}
         ]
@@ -108,25 +113,33 @@ class ClaudeNutritionMatcher:
                 messages=messages,
                 output_config={"effort": "medium"},
             )
-            self.input_tokens += response.usage.input_tokens
-            self.output_tokens += response.usage.output_tokens
+            input_tokens += response.usage.input_tokens
+            output_tokens += response.usage.output_tokens
             uses = [b for b in response.content if b.type == "tool_use"]
             for use in uses:
                 if use.name == "record_matches":
                     logger.info(
                         "USDA matching: %d turns, %d in / %d out tokens",
                         turn + 1,
-                        self.input_tokens,
-                        self.output_tokens,
+                        input_tokens,
+                        output_tokens,
                     )
-                    return self._recorded(use.input, names, seen)
+                    return MatchResult(
+                        self._recorded(use.input, names, seen),
+                        complete=not searches_failed,
+                        input_tokens=input_tokens,
+                        output_tokens=output_tokens,
+                    )
             if response.stop_reason != "tool_use" or not uses:
                 break
             searches = [u for u in uses if u.name == "usda_search"]
             found = await asyncio.gather(*(search(str(u.input.get("query", ""))) for u in searches))
             results: list[dict] = []
             for use, foods in zip(searches, found, strict=True):
-                seen.update((f.fdc_id, f) for f in foods)
+                if foods is None:
+                    searches_failed = True
+                else:
+                    seen.update((f.fdc_id, f) for f in foods)
                 results.append(
                     {"type": "tool_result", "tool_use_id": use.id, "content": _results_text(foods)}
                 )
@@ -137,7 +150,9 @@ class ClaudeNutritionMatcher:
                 {"role": "user", "content": results},
             ]
         logger.warning("USDA matching ended without recording matches (%s)", response.stop_reason)
-        return {}
+        return MatchResult(
+            {}, complete=False, input_tokens=input_tokens, output_tokens=output_tokens
+        )
 
     @staticmethod
     def _recorded(

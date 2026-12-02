@@ -162,6 +162,16 @@ async def test_usda_nutrition_wins_over_claudes_estimate():
     assert best.kcal[0] == base.kcal[0] - 67  # 150 g at 45 kcal per 100 g less, rounded
 
 
+async def test_usda_matching_shares_one_time_budget_across_drafts():
+    gen = generator(nutrition=FakeNutrition(), usda_match_seconds=30)
+    gen.match_seconds_left = 0.0
+    await gen.generate(request(), SUNDAY)
+    assert gen.nutrition.timeouts and set(gen.nutrition.timeouts) == {0.0}
+    fresh = generator(nutrition=FakeNutrition(), usda_match_seconds=30)
+    await fresh.generate(request(), SUNDAY)
+    assert fresh.nutrition.timeouts[0] <= 30
+
+
 async def test_usda_match_far_from_the_estimate_is_ignored():
     # A match with no protein for chicken is the wrong food: the estimate stands.
     base, _ = await generator().generate(request(), SUNDAY)

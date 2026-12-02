@@ -7,7 +7,7 @@ has no match, no API key is set, or the match is far from the estimate (see `agr
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 import httpx
@@ -43,17 +43,27 @@ def nutrient_key(name: str) -> str:
     return " ".join(name.lower().split())
 
 
+@dataclass
+class NutritionLookup:
+    """USDA values by `nutrient_key` (None or missing when unknown), and the Claude tokens the
+    lookup used."""
+
+    values: dict[str, Nutrients | None] = field(default_factory=dict)
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
 class NutritionSource(Protocol):
-    async def lookup_many(self, names: Sequence[str]) -> dict[str, Nutrients | None]:
-        """USDA values for each ingredient, by `nutrient_key`; None or missing when unknown."""
+    async def lookup_many(self, names: Sequence[str], timeout: float) -> NutritionLookup:
+        """Values for each ingredient, spending at most `timeout` seconds on new lookups."""
         ...
 
 
 class NoNutritionSource:
     """Used when no USDA key is set: every lookup falls back to Claude's estimate."""
 
-    async def lookup_many(self, names: Sequence[str]) -> dict[str, Nutrients | None]:
-        return {}
+    async def lookup_many(self, names: Sequence[str], timeout: float) -> NutritionLookup:
+        return NutritionLookup()
 
 
 def parse_fdc_food(food: dict) -> Nutrients | None:
@@ -102,13 +112,13 @@ class UsdaNutrition:
         self._client = client or httpx.AsyncClient(timeout=10)
         self._cache: dict[str, list[FdcFood]] = {}
 
-    async def search(self, query: str) -> list[FdcFood]:
-        """The top results with calories and protein. [] when none match or USDA fails."""
+    async def search(self, query: str) -> list[FdcFood] | None:
+        """The top results with calories and protein, [] when none match, None if USDA fails."""
         key = nutrient_key(query)
         if key not in self._cache:
             found = await self._search(key)
             if found is None:
-                return []
+                return None
             self._cache[key] = found
         return self._cache[key]
 
@@ -133,10 +143,21 @@ class UsdaNutrition:
         return [f for f in foods if f is not None]
 
 
+@dataclass
+class MatchResult:
+    # The entry picked for each ingredient Claude recorded (None: no result is that food).
+    foods: dict[str, FdcFood | None]
+    # False when Claude never recorded its matches or a search failed, so a missing or None
+    # match may just mean it couldn't look.
+    complete: bool
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
 class NutritionMatcher(Protocol):
     async def match(
-        self, names: list[str], search: Callable[[str], Awaitable[list[FdcFood]]]
-    ) -> dict[str, FdcFood | None]: ...
+        self, names: list[str], search: Callable[[str], Awaitable[list[FdcFood] | None]]
+    ) -> MatchResult: ...
 
 
 class MatchedNutrition:
@@ -147,29 +168,35 @@ class MatchedNutrition:
     Matches are cached by name for the life of the worker, across plans.
     """
 
-    def __init__(self, usda: UsdaNutrition, matcher: NutritionMatcher, timeout: float) -> None:
+    def __init__(self, usda: UsdaNutrition, matcher: NutritionMatcher) -> None:
         self._usda = usda
         self._matcher = matcher
-        self._timeout = timeout
         self._cache: dict[str, Nutrients | None] = {}
 
-    async def lookup_many(self, names: Sequence[str]) -> dict[str, Nutrients | None]:
+    async def lookup_many(self, names: Sequence[str], timeout: float) -> NutritionLookup:
         keys = list(dict.fromkeys(nutrient_key(n) for n in names if n.strip()))
         new = [k for k in keys if k not in self._cache]
-        if new:
+        lookup = NutritionLookup()
+        if new and timeout > 0:
             try:
-                async with asyncio.timeout(self._timeout):
-                    matches = await self._matcher.match(new, self._usda.search)
+                async with asyncio.timeout(timeout):
+                    result = await self._matcher.match(new, self._usda.search)
             except Exception:
                 # Claude's estimates cover the plan; nothing is cached, so the next plan retries.
                 logger.exception("USDA matching failed for %d ingredients", len(new))
             else:
+                lookup.input_tokens = result.input_tokens
+                lookup.output_tokens = result.output_tokens
                 for key in new:
-                    food = matches.get(key)
-                    self._cache[key] = food.nutrients if food else None
+                    food = result.foods.get(key)
+                    # A match is kept for good. "No match" is kept only when Claude recorded it
+                    # after every search worked, so an outage doesn't stick for the worker's life.
+                    if food is not None or (result.complete and key in result.foods):
+                        self._cache[key] = food.nutrients if food else None
                     logger.info(
                         "USDA match %r -> %s",
                         key,
                         f"{food.fdc_id} {food.description}" if food else None,
                     )
-        return {k: self._cache.get(k) for k in keys}
+        lookup.values = {k: self._cache.get(k) for k in keys}
+        return lookup

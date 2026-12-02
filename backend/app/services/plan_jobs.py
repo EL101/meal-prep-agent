@@ -47,7 +47,6 @@ def nutrition_source(settings: Settings) -> NutritionSource:
     return MatchedNutrition(
         UsdaNutrition(settings.usda_api_key),
         ClaudeNutritionMatcher(settings.anthropic_api_key, settings.anthropic_fast_model),
-        settings.usda_match_seconds,
     )
 
 

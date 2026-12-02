@@ -47,7 +47,9 @@ def matcher(turns: list[list[dict]], requests: list) -> ClaudeNutritionMatcher:
     return ClaudeNutritionMatcher("test", "claude-haiku-5-5", client=client)
 
 
-async def search(query: str) -> list[FdcFood]:
+async def search(query: str) -> list[FdcFood] | None:
+    if query == "broken":
+        return None
     return {
         "ny strip steak": [STEAK_COOKED],
         "beef strip loin raw": [STEAK_COOKED, STEAK_RAW],
@@ -80,15 +82,20 @@ async def test_searches_again_and_records_the_raw_food():
         ],
         requests,
     )
-    found = await m.match(["ny strip steak, thin cut", "onions", "saffron"], search)
-    assert found == {"ny strip steak, thin cut": STEAK_RAW, "onions": ONION, "saffron": None}
+    result = await m.match(["ny strip steak, thin cut", "onions", "saffron"], search)
+    assert result.foods == {
+        "ny strip steak, thin cut": STEAK_RAW,
+        "onions": ONION,
+        "saffron": None,
+    }
+    assert result.complete
     assert len(requests) == 3
     assert requests[0]["model"] == "claude-haiku-5-5"
     # Both searches went back in one user message, after the assistant's turn.
     results = requests[1]["messages"][-1]["content"]
     assert [r["tool_use_id"] for r in results] == ["a", "b"]
     assert "Onions, raw" in results[1]["content"]
-    assert (m.input_tokens, m.output_tokens) == (300, 30)
+    assert (result.input_tokens, result.output_tokens) == (300, 30)
 
 
 async def test_unseen_ids_and_unknown_ingredients_are_dropped():
@@ -109,14 +116,35 @@ async def test_unseen_ids_and_unknown_ingredients_are_dropped():
         ],
         [],
     )
-    assert await m.match(["onions"], search) == {"onions": None}
+    result = await m.match(["onions"], search)
+    assert result.foods == {"onions": None} and result.complete
 
 
 async def test_gives_up_after_max_turns():
     requests: list = []
     m = matcher([[tool_use("a", "usda_search", {"query": "onions raw"})]], requests)
-    assert await m.match(["onions"], search) == {}
+    result = await m.match(["onions"], search)
+    assert result.foods == {} and not result.complete
+    assert result.input_tokens == 100 * MAX_TURNS
     assert len(requests) == MAX_TURNS
     # The last turn is told to record its matches.
     last = requests[-1]["messages"][-1]["content"]
     assert last[-1] == {"type": "text", "text": "Call record_matches now."}
+
+
+async def test_a_failed_search_makes_the_result_incomplete():
+    requests: list = []
+    m = matcher(
+        [
+            [tool_use("a", "usda_search", {"query": "broken"})],
+            [
+                tool_use(
+                    "b", "record_matches", {"matches": [{"ingredient": "garlic", "fdc_id": None}]}
+                )
+            ],
+        ],
+        requests,
+    )
+    result = await m.match(["garlic"], search)
+    assert result.foods == {"garlic": None} and not result.complete
+    assert "search failed" in requests[1]["messages"][-1]["content"][0]["content"]
