@@ -2,14 +2,16 @@
 
 The user taps a meal and picks a recipe from one of their earlier plans (re-planned ones
 included) or another dish of this plan. It takes the place of the meal's dish in every
-unlocked meal of that batch (one batch is one dish). A dish this plan already cooks on the same
-day just takes those meals over; any other recipe is copied in, cooked on the batch's day. Locked meals
-keep their dish and portion, so the old dish stays when a locked meal still eats it.
+unlocked meal of that batch (one batch is one dish). A dish this plan already cooks on the
+same day just takes those meals over; any other recipe is copied in, cooked on the batch's
+day. Locked meals keep their dish and portion, so the old dish stays when a locked meal still
+eats it.
 
 The copy is checked again against this plan's never-include terms, equipment, freezing and
 hands-on time, then the solver re-runs with every meal's dish fixed, re-pricing the week under
-the same budget cap (the safety margin). A swap that doesn't fit is blocked and changes
-nothing. No Claude call, so swaps don't count against the weekly plan quota.
+the same budget cap (the safety margin) when it fits. The user chose the dish, so a swap that
+goes over budget still goes through, and the plan's notes say by how much. No Claude call, so
+swaps don't count against the weekly plan quota.
 """
 
 import logging
@@ -31,7 +33,6 @@ from app.schemas.plan import PlanRequest
 from app.services.plan_generation import (
     FixedMeal,
     PlanGenerator,
-    dollars,
     fill_plan,
     plan_receipt_prices,
 )
@@ -93,8 +94,8 @@ def _name_key(name: str) -> str:
 
 def _analysis(plan: MealPlan, request: PlanRequest) -> RequestAnalysis:
     """What Claude read from the plan's request, or, for plans made before it was kept, the
-    never-include tags as given with staples on hand and no kitchen items (so nothing is
-    priced as free that wasn't)."""
+    never-include tags as given, staples on hand (the usual answer) and no kitchen items (so
+    no kitchen item is priced as free that wasn't)."""
     if plan.analysis:
         return RequestAnalysis.model_validate(plan.analysis)
     return RequestAnalysis(
@@ -223,7 +224,8 @@ async def _prices(
     """Receipt prices, the latest BLS prices and the store factor, as a plan job reads them.
 
     BLS prices aren't refreshed here (the plan jobs keep them fresh), and the seed prices
-    stand in if they can't be read.
+    stand in if they can't be read. Ends the transaction either way, so call it once
+    everything else has been read.
     """
     receipts, samples = await plan_receipt_prices(session, user.id, request)
     try:
@@ -231,7 +233,14 @@ async def _prices(
     except Exception:
         logger.exception("swap: couldn't read grocery prices; using seed prices")
         latest = {}
+    # Also clears a failed read, which would leave a Postgres transaction unusable.
+    await session.rollback()
     return receipts, latest, store_factor(samples, latest)
+
+
+def _snapshot(plan: MealPlan) -> frozenset:
+    """What a swap was worked out from: each meal's dish, lock and portion."""
+    return frozenset((m.id, m.recipe_id, m.locked, m.portion) for m in plan.meals)
 
 
 async def swap_meal(
@@ -242,13 +251,18 @@ async def swap_meal(
     meal_id: uuid.UUID,
     recipe_id: uuid.UUID,
 ) -> MealPlan:
-    """Swap the meal's dish for a past recipe and re-price the week. Returns the updated plan.
+    """Swap the meal's dish for another recipe and re-price the week. Returns the updated plan.
 
-    Raises SwapBlockedError, changing nothing, when the recipe fails a check or the week
-    would go over the budget cap.
+    The swap goes through even over budget, since the user chose the dish; the plan's notes
+    then say by how much. Raises SwapBlockedError, changing nothing, when the recipe fails a
+    check (never-include, equipment, freezing, cook time).
+
+    Pricing and solving run outside any transaction, so they don't hold the user's lock.
+    Saving then takes the lock and checks the plan's meals haven't changed meanwhile (a lock
+    pressed on another device, another swap); if they have, nothing is saved.
     """
-    # One swap (or lock change racing a swap) at a time per user.
-    await UserRepository(session).lock(user.id)
+    # Read now: the user row expires when the read transaction ends below.
+    user_id = user.id
     swap = await _load(session, user, plan_id, meal_id)
     recipe = next((r for r in swap.plan.recipes if r.id == recipe_id), None)
     if recipe is None:
@@ -282,6 +296,8 @@ async def swap_meal(
         )
         for m in swap.plan.meals
     ]
+    snapshot = _snapshot(swap.plan)
+    name = recipe.name
 
     request = swap.request
     receipts, latest, factor = await _prices(session, user, request)
@@ -289,13 +305,18 @@ async def swap_meal(
         request, swap.windows, drafts, kcal, protein, swap.analysis, meals, latest, receipts, factor
     )
     if best is None:
-        budget = dollars(request.budget_cents)
-        raise SwapBlockedError(
-            [f"{recipe.name} would put this week over your {budget} budget, with room for prices."]
-        )
-    fill_plan(swap.plan, best, pricer.plan_notes(best, request))
+        raise SwapBlockedError([f"Couldn't work out portions with {name}. Try again."])
+
+    # One swap or lock change at a time per user, from here to the commit.
+    await UserRepository(session).lock(user_id)
+    repo = MealPlanRepository(session)
+    plan = await repo.get_for_user(plan_id, user_id)
+    if plan is None or plan.status != PlanStatus.READY or _snapshot(plan) != snapshot:
+        await session.rollback()
+        raise SwapNotAllowedError("This week changed while swapping. Try again.")
+    fill_plan(plan, best, pricer.plan_notes(best, request))
     await session.commit()
     logger.info("plan %s: swapped %d meals to recipe %s", plan_id, len(moving), recipe_id)
-    reloaded = await MealPlanRepository(session).get_for_user(plan_id, user.id)
+    reloaded = await repo.get_for_user(plan_id, user_id)
     assert reloaded is not None
     return reloaded

@@ -123,7 +123,7 @@ async def read_past_recipes(
     """Recipes that could replace this meal's dish: this plan's other dishes first, then the
     user's earlier plans' recipes (re-planned ones included), newest first.
 
-    Each says why it can't, if it can't; the budget is only checked by the swap itself.
+    Each says why it can't, if it can't. Going over budget doesn't block a swap.
     """
     try:
         found = await plan_swap.past_recipes(session, user, plan_id, meal_id)
@@ -156,10 +156,11 @@ async def swap_meal(
     pricer: PlanPricerDep,
 ) -> PlanRead:
     """Swap the meal's dish for another recipe, in every unlocked meal of its cook day's batch,
-    and re-price the week under the same budget cap. Free: no Claude call, no quota.
+    and re-price the week under the same budget cap when it fits. Over budget, the swap still
+    goes through and the plan's notes say by how much. Free: no Claude call, no quota.
 
-    422 with the reasons when the recipe doesn't fit (never-include, equipment, cook time,
-    or the budget); the plan is left as it was.
+    422 with the reasons when the recipe doesn't fit (never-include, equipment, freezing,
+    cook time); 409 when the week changed meanwhile. The plan is then left as it was.
     """
     try:
         plan = await plan_swap.swap_meal(session, user, pricer, plan_id, meal_id, body.recipe_id)

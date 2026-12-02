@@ -224,7 +224,7 @@ def test_equipment_and_cook_time_block_a_past_recipe(client, token):
     assert "hands-on" in found["Slow bowl"]["problems"][0]
 
 
-def test_a_swap_over_budget_is_blocked(client, token):
+def test_a_swap_over_budget_goes_through_and_says_so(client, token):
     def past(brief):
         pricey = [
             ingredient(
@@ -255,9 +255,43 @@ def test_a_swap_over_budget_is_blocked(client, token):
     meal = first_meal_of(plan, "New bowl Sun")
     wagyu = next(r for r in first["recipes"] if r["name"] == "Wagyu bowl")
     resp = client.post(swap_url(plan, meal), json={"recipe_id": wagyu["id"]}, headers=auth(token))
-    assert resp.status_code == 422
-    assert "budget" in resp.json()["detail"]["message"]
-    assert client.get(f"/plans/{plan['id']}", headers=auth(token)).json() == plan
+    assert resp.status_code == 200, resp.text
+    swapped = resp.json()
+    assert "Wagyu bowl" in recipe_names(swapped).values()
+    # Over budget, as cheaply as the dishes allow, and the plan says by how much.
+    assert swapped["est_total_cents"] > swapped["budget_cents"]
+    assert swapped["est_total_cents"] == sum(g["price_cents"] for g in swapped["grocery_items"])
+    over = (swapped["est_total_cents"] - swapped["budget_cents"]) / 100
+    assert swapped["notes"] == [
+        f"This week is ${over:,.2f} over your $60 budget, at "
+        f"${swapped['est_total_cents'] / 100:,.2f}.".replace(".00", "")
+    ]
+
+
+def test_a_plan_changed_during_the_swap_isnt_overwritten(client, token, monkeypatch):
+    from app.models.planned_meal import PlannedMeal
+    from app.services.plan_generation import PlanGenerator
+
+    first, plan = two_plans(client, token)
+    meal = first_meal_of(plan, "New bowl Sun 1")
+    other = next(m for m in plan["meals"] if m["recipe_id"] != meal["recipe_id"])
+    past = next(r for r in first["recipes"] if r["name"] == "Old bowl Sun")
+    reprice = PlanGenerator.reprice
+
+    async def lock_meanwhile(self, *args, **kwargs):
+        # Another device locks a meal while this swap is solving.
+        async with client.sessionmaker() as session:
+            row = await session.get(PlannedMeal, uuid.UUID(other["id"]))
+            row.locked = True
+            await session.commit()
+        return await reprice(self, *args, **kwargs)
+
+    monkeypatch.setattr(PlanGenerator, "reprice", lock_meanwhile)
+    resp = client.post(swap_url(plan, meal), json={"recipe_id": past["id"]}, headers=auth(token))
+    assert resp.status_code == 409
+    after = client.get(f"/plans/{plan['id']}", headers=auth(token)).json()
+    assert recipe_names(after) == recipe_names(plan)
+    assert next(m for m in after["meals"] if m["id"] == other["id"])["locked"] is True
 
 
 def test_swap_rules(client, token):

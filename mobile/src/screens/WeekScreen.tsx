@@ -44,7 +44,7 @@ export default function WeekScreen({ plan }: { plan: Plan }) {
       </View>
 
       <View style={[styles.card, styles.stats]}>
-        <Stat value={plan.est_total_cents !== null ? dollars(plan.est_total_cents) : '–'} label={`of ${dollars(plan.budget_cents)} budget`} />
+        <BudgetStat plan={plan} />
         <View style={styles.statDivider} />
         <Stat value={plan.avg_kcal !== null ? formatNumber(plan.avg_kcal) : '–'} label="kcal a day" />
         <View style={styles.statDivider} />
@@ -87,6 +87,22 @@ export default function WeekScreen({ plan }: { plan: Plan }) {
         <Text style={styles.hintText}>Locked meals stay put when you swap another meal or re-plan.</Text>
       </View>
     </ScrollView>
+  );
+}
+
+/** The grocery total against the budget. A swap can take a plan over budget; it then says by how much. */
+function BudgetStat({ plan }: { plan: Plan }) {
+  const total = plan.est_total_cents;
+  if (total === null) return <Stat value="–" label={`of ${dollars(plan.budget_cents)} budget`} />;
+  const over = total - plan.budget_cents;
+  if (over <= 0) return <Stat value={dollars(total)} label={`of ${dollars(plan.budget_cents)} budget`} />;
+  return (
+    <View style={styles.stat}>
+      <Text style={[styles.statValue, styles.over]}>{dollars(total)}</Text>
+      <Text style={[styles.statLabel, styles.overLabel]}>
+        {dollars(over)} over {dollars(plan.budget_cents)} budget
+      </Text>
+    </View>
   );
 }
 
@@ -261,6 +277,8 @@ const styles = StyleSheet.create({
   stat: { flex: 1 },
   statValue: { fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: colors.ink },
   statLabel: { fontFamily: fonts.regular, fontSize: 12, lineHeight: 16, color: colors.inkMuted },
+  over: { color: colors.link },
+  overLabel: { fontFamily: fonts.semiBold, color: colors.link },
   statDivider: { width: 1, alignSelf: 'stretch', backgroundColor: colors.cardBorder },
   note: { marginTop: 12, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: colors.inkMuted },
   error: { marginTop: 12, fontFamily: fonts.semiBold, fontSize: 14, lineHeight: 20, color: colors.link },

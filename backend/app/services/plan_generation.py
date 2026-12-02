@@ -78,6 +78,8 @@ from app.services.solver import Slot, SolverInput, SolverItem, SolverRecipe, Sol
 logger = logging.getLogger(__name__)
 
 GOAL_BAND = 0.10
+# A budget cap no week reaches, for swaps the user chose over budget.
+UNCAPPED_CENTS = 10**9
 # Kroger product searches at once, per plan.
 KROGER_CONCURRENCY = 5
 
@@ -312,8 +314,10 @@ class PlanGenerator:
         """Re-price and re-portion a week whose dishes are all chosen, with no Claude call.
 
         Each meal keeps the dish it's given; a locked meal keeps its portion too. The solver
-        sets every other portion and the packages to buy, under the budget's safety margin.
-        None when the week can't fit under it.
+        sets every other portion and the packages to buy, under the budget's safety margin
+        when it can, else under the budget, else as cheaply as it can over it: the dishes are
+        the user's choice, so a swap may go over budget (the plan's notes say so). None only
+        when the solver finds no week at all.
         """
         self.latest_prices = latest_prices or {}
         self.receipt_prices = receipts or {}
@@ -333,7 +337,13 @@ class PlanGenerator:
                 slots[(m.day, m.meal_number)]: m.portion for m in placed if m.portion is not None
             },
         )
-        result = await asyncio.to_thread(self.solve, data)
+        result = None
+        within_margin = True
+        for cap in (data.budget_cap_cents, request.budget_cents, UNCAPPED_CENTS):
+            result = await asyncio.to_thread(self.solve, _with_cap(data, cap))
+            if result is not None:
+                break
+            within_margin = False
         if result is None:
             return None
         return Candidate(
@@ -343,7 +353,7 @@ class PlanGenerator:
             protein=protein,
             groceries=groceries,
             result=result,
-            within_margin=True,
+            within_margin=within_margin,
             goal_miss=_goal_miss(result.avg_kcal, request.daily_kcal)
             + _goal_miss(result.avg_protein_g, request.daily_protein_g),
             missing_dishes=0,
@@ -633,6 +643,11 @@ class PlanGenerator:
     @staticmethod
     def _notes(best: Candidate, request: PlanRequest) -> list[str]:
         budget = dollars(request.budget_cents)
+        over = best.result.total_cents - request.budget_cents
+        if over > 0:
+            # Only a swap goes over budget; the goals no longer hinge on the budget then.
+            total = dollars(best.result.total_cents)
+            return [f"This week is {dollars(over)} over your {budget} budget, at {total}."]
         notes = []
         if _goal_miss(best.result.avg_protein_g, request.daily_protein_g) > 0:
             notes.append(

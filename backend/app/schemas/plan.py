@@ -211,7 +211,7 @@ class PastRecipeRead(BaseModel):
     # One of this plan's own dishes, listed first.
     in_this_plan: bool
     # Why it can't replace this meal (never-include, equipment, freezing, cook time), or []
-    # when it can. The budget is checked when swapping.
+    # when it can. Going over budget doesn't block a swap.
     problems: list[str]
 
 

@@ -39,7 +39,12 @@ export default function GroceriesScreen({ plan }: { plan: Plan }) {
             <View style={styles.tag}>
               <Text style={styles.tagText}>{dollars(under)} under</Text>
             </View>
-          ) : null}
+          ) : (
+            // Only a swap can take a plan over budget.
+            <View style={[styles.tag, styles.overTag]}>
+              <Text style={[styles.tagText, styles.overTagText]}>{dollars(-under)} over</Text>
+            </View>
+          )}
         </View>
         <Text style={styles.total}>{dollars(total)}</Text>
         <View
@@ -58,8 +63,10 @@ export default function GroceriesScreen({ plan }: { plan: Plan }) {
         </View>
       </View>
       <Text style={styles.priceNote}>
-        {priceNote(plan.grocery_items, plan.store_name)} The plan stays a little under budget so price changes and
-        tax don’t push you over.
+        {priceNote(plan.grocery_items, plan.store_name)}{' '}
+        {under >= 0
+          ? 'The plan stays a little under budget so price changes and tax don’t push you over.'
+          : 'A swap took this week over your budget.'}
       </Text>
 
       {sections.map((section) => (
@@ -190,6 +197,8 @@ const styles = StyleSheet.create({
   totalCard: { marginTop: 18, padding: 18 },
   tag: { height: 22, paddingHorizontal: 8, borderRadius: 11, backgroundColor: colors.orangeTint, justifyContent: 'center' },
   tagText: { fontFamily: fonts.semiBold, fontSize: 12, color: colors.orangeTintText },
+  overTag: { backgroundColor: colors.tomatoTint },
+  overTagText: { color: colors.tomatoTintText },
   total: { marginTop: 4, fontFamily: fonts.bold, fontSize: 36, lineHeight: 44, letterSpacing: -0.8, color: colors.ink },
   track: { marginTop: 12, height: 8, borderRadius: 4, backgroundColor: colors.track, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 4, backgroundColor: colors.tomatoDeep },

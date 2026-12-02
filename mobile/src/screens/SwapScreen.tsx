@@ -15,7 +15,7 @@ import { weekStyles } from './WeekScreen';
 type Load = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; recipes: PastRecipe[] };
 
 // Swap a meal on A5 for another dish of this week or one of the user's past recipes. The recipe replaces the meal's dish in
-// every unlocked meal of the same batch, and the week is re-priced under the same budget.
+// every unlocked meal of the same batch, and the week is re-priced (over budget if need be).
 export default function SwapScreen({ plan, meal }: { plan: Plan; meal: PlannedMeal }) {
   const insets = useSafeAreaInsets();
   const { swapMeal } = useCurrentPlan();
@@ -78,7 +78,7 @@ export default function SwapScreen({ plan, meal }: { plan: Plan; meal: PlannedMe
         <Text style={styles.intro}>
           Pick another dish from this week or one of your past recipes. It takes the place of this dish in {changing}{' '}
           {changing === 1 ? 'meal' : 'meals'}
-          {cookDay ? ` cooked ${weekdayName(cookDay)}` : ''}, and your week is re-priced under the same budget. Locked meals stay as they are.
+          {cookDay ? ` cooked ${weekdayName(cookDay)}` : ''}, and your week is re-priced. Locked meals stay as they are.
         </Text>
 
         {error ? (

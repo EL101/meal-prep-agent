@@ -275,6 +275,8 @@ async def plan_defaults(session: AsyncSession, user: User) -> PlanInputs | None:
 async def set_meal_locked(
     session: AsyncSession, user: User, plan_id: uuid.UUID, meal_id: uuid.UUID, locked: bool
 ) -> PlannedMeal:
+    # Waits for a swap that's saving, which replaces the plan's meals (see plan_swap).
+    await UserRepository(session).lock(user.id)
     if await MealPlanRepository(session).get_for_user(plan_id, user.id) is None:
         raise PlanNotFoundError
     meal = await PlannedMealRepository(session).get_in_plan(meal_id, plan_id)

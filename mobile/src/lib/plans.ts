@@ -175,7 +175,7 @@ export type PastRecipe = {
   week_start: string;
   /** One of this plan's own dishes (listed first). */
   in_this_plan: boolean;
-  /** Why it can't replace this meal, or [] when it can. The budget is checked on swap. */
+  /** Why it can't replace this meal, or [] when it can. Going over budget doesn't block a swap. */
   problems: string[];
 };
 
@@ -184,8 +184,9 @@ export const getPastRecipes = (planId: string, mealId: string, signal?: AbortSig
 
 /**
  * Swaps the meal's dish for a past recipe in every unlocked meal of its batch, and re-prices
- * the week. Returns the updated plan. A 422 (ApiError) says why it doesn't fit, with every
- * reason in `body.detail.reasons`; the plan is then unchanged. Doesn't use the weekly quota.
+ * the week, over budget if need be (the plan's notes then say by how much). Returns the updated
+ * plan. A 422 (ApiError) says why the recipe doesn't fit, with every reason in
+ * `body.detail.reasons`; the plan is then unchanged. Doesn't use the weekly quota.
  */
 export const swapMeal = (planId: string, mealId: string, recipeId: string) =>
   apiFetch<Plan>(`${mealPath(planId, mealId)}/swap`, {

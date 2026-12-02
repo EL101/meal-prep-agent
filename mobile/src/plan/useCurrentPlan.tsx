@@ -151,14 +151,15 @@ export function CurrentPlanProvider({ userId, children }: { userId: string | nul
       // The swap keeps the locks saved on the server, so let any lock just pressed land.
       await flushLocks();
       const plan = await postSwap(planId, mealId, recipeId);
-      // Supersede any load in flight, which may have read the plan before the swap.
-      latest.current++;
       // The swap made new meals, so older lock edits no longer point at anything.
       edits.current.clear();
       setLockError(null);
       setState((s) => (s.kind === 'ready' && s.plan.id === planId ? { kind: 'ready', plan } : s));
+      // Supersedes any load in flight, which may have read the plan before the swap, and
+      // reads the quota again, which that load's answer would have set.
+      void reload();
     },
-    [state, flushLocks],
+    [state, flushLocks, reload],
   );
 
   const value = useMemo(
