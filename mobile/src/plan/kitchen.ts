@@ -33,6 +33,9 @@ export type KitchenItem = {
   added?: boolean;
   /** Kept from the plan being re-planned. Like added items, no photo on this device backs it. */
   kept?: boolean;
+  /** The name the scan read, before any rename, so scanning the photos again doesn't add the
+   * same food back beside the edited entry. */
+  scannedAs?: string;
 };
 
 export type KitchenState = {
@@ -48,6 +51,8 @@ export type KitchenState = {
   keptScanIds: string[];
   /** Foods removed on A2 (casefolded), so scanning the same photos again doesn't bring them back. */
   removed: string[];
+  /** Started from a plan being re-planned. */
+  replan: boolean;
 };
 
 export const initialKitchen: KitchenState = {
@@ -58,6 +63,7 @@ export const initialKitchen: KitchenState = {
   carried: null,
   keptScanIds: [],
   removed: [],
+  replan: false,
 };
 
 export type KitchenAction =
@@ -101,7 +107,7 @@ export function kitchenReducer(state: KitchenState, action: KitchenAction): Kitc
       const list = state.items ?? state.carried ?? [];
       // A re-plan with its added photos all removed goes back to the plan's items (and any typed
       // in), so A1 shows them again instead of an empty kitchen.
-      if (photos.length === 0 && list.some((i) => i.kept)) {
+      if (photos.length === 0 && state.replan) {
         return { ...state, photos, scan: null, items: list.filter((i) => i.kept || i.added), carried: null };
       }
       return { ...state, photos };
@@ -123,7 +129,7 @@ export function kitchenReducer(state: KitchenState, action: KitchenAction): Kitc
       if (state.scan?.id !== action.scanId || state.items !== null) return state;
       const carried = state.carried ?? [];
       // A food already on the list keeps its entry, with the user's answer and edits.
-      const onList = new Set([...carried.map((i) => i.name.trim().toLowerCase()), ...state.removed]);
+      const onList = new Set([...carried.flatMap(itemKeys), ...state.removed]);
       const read: KitchenItem[] = action.items
         .filter((item) => !onList.has(item.name.trim().toLowerCase()))
         .map((item) => ({
@@ -136,6 +142,7 @@ export function kitchenReducer(state: KitchenState, action: KitchenAction): Kitc
           doubt: item.sure ? null : (item.doubt ?? 'presence'),
           alternatives: item.alternatives ?? null,
           answer: null,
+          scannedAs: item.name,
         }));
       return { ...state, items: [...carried, ...read], carried: null };
     }
@@ -157,10 +164,15 @@ export function kitchenReducer(state: KitchenState, action: KitchenAction): Kitc
       return {
         ...state,
         items: (state.items ?? []).filter((i) => i.id !== action.id),
-        removed: item ? [...state.removed, item.name.trim().toLowerCase()] : state.removed,
+        removed: item ? [...state.removed, ...itemKeys(item)] : state.removed,
       };
     }
   }
+}
+
+/** The names an item is matched by when a scan is merged in: its name, and the name it was read as. */
+function itemKeys(item: KitchenItem): string[] {
+  return [item.name, item.scannedAs ?? ''].map((n) => n.trim().toLowerCase()).filter(Boolean);
 }
 
 function mapItems(state: KitchenState, fn: (item: KitchenItem) => KitchenItem): KitchenItem[] | null {
@@ -204,6 +216,7 @@ export function kitchenFromAnswers(answers: Pick<PlanAnswers, 'inventory' | 'sca
   if (answers.inventory.length === 0) return { ...initialKitchen, mode: 'skip' };
   return {
     ...initialKitchen,
+    replan: true,
     keptScanIds: answers.scan_ids,
     items: answers.inventory.map((item) => ({
       id: localId('item'),

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -29,6 +29,8 @@ export default function AddPhotosSheet({ visible, room, defaultKind, onAdd, onCa
   const insets = useSafeAreaInsets();
   const [kind, setKind] = useState<PhotoKind>(defaultKind);
   const [error, setError] = useState<string | null>(null);
+  // One pick at a time: two picks preparing at once would each scan a stale photo set.
+  const picking = useRef(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -37,6 +39,8 @@ export default function AddPhotosSheet({ visible, room, defaultKind, onAdd, onCa
   }, [visible, defaultKind]);
 
   const pick = async (from: () => Promise<PickResult>) => {
+    if (picking.current) return;
+    picking.current = true;
     setError(null);
     try {
       const result = await from();
@@ -44,6 +48,8 @@ export default function AddPhotosSheet({ visible, room, defaultKind, onAdd, onCa
       else if (result.photos.length) onAdd(result.photos);
     } catch {
       setError('Couldn’t open that photo. Try another one.');
+    } finally {
+      picking.current = false;
     }
   };
 
