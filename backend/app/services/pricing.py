@@ -18,6 +18,7 @@ from functools import lru_cache
 from importlib import resources
 
 from app.models.grocery_item import GroceryCategory, PriceSource
+from app.services.package_sizes import is_weight_or_volume, package_label
 from app.services.recipe_checks import words
 
 
@@ -125,12 +126,17 @@ def receipt_prices(items: Iterable[Mapping]) -> dict[str, ReceiptPrice]:
         count = item.get("package_count") or 1
         unit = (item.get("unit") or "").strip()
         price_key = item.get("price_key")
+        if is_weight_or_volume(unit):
+            # The line's amount is a weight ("5 lb" of rice); the label is one package's.
+            label = package_label(grams, unit)
+        elif unit and not unit[0].isdigit() and count == 1:
+            label = unit
+        else:
+            label = f"{round(grams)} g"
         prices[name_key(item.get("name", ""))] = ReceiptPrice(
             grams=max(1, round(grams)),
             price_cents=max(1, math.ceil(cents / count)),
-            label=(unit if unit and not unit[0].isdigit() and count == 1 else f"{round(grams)} g")[
-                :32
-            ],
+            label=label[:32],
             price_key=price_key if price_key in bls_items() else None,
         )
     prices.pop("", None)

@@ -127,17 +127,23 @@ class UsdaNutrition:
             resp = await self._client.get(
                 FDC_SEARCH_URL,
                 params={
-                    "api_key": self._api_key,
                     "query": query,
                     # Generic foods, not branded products.
                     "dataType": "Foundation,SR Legacy",
                     "pageSize": SEARCH_RESULTS,
                 },
+                # The key goes in a header, so it never shows up in a logged URL.
+                headers={"X-Api-Key": self._api_key},
             )
             resp.raise_for_status()
         except httpx.HTTPError as e:
-            # Not cached, so a later search can try again.
-            logger.warning("USDA search failed for %r: %s", query, e)
+            # Not cached, so a later search can try again. The error's text has the URL.
+            why = (
+                f"HTTP {e.response.status_code}"
+                if isinstance(e, httpx.HTTPStatusError)
+                else type(e).__name__
+            )
+            logger.warning("USDA search failed for %r: %s", query, why)
             return None
         foods = (fdc_food(f) for f in resp.json().get("foods", []))
         return [f for f in foods if f is not None]

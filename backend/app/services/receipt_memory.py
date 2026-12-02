@@ -9,23 +9,34 @@ reads skip them anyway, so a missed night changes nothing.
 
 import logging
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.inventory_scan import InventoryScan
+from app.models.inventory_scan import Doubt, InventoryScan
 from app.models.receipt_price import RECEIPT_MEMORY, SavedReceiptPrice
 from app.repositories.receipt_price import ReceiptPriceRepository
-from app.services.pricing import ReceiptPrice, receipt_prices
+from app.schemas.plan import InventoryItem
+from app.services.kroger import size_grams
+from app.services.pricing import ReceiptPrice, name_key, receipt_prices
 from app.services.stores import store_key
 
 logger = logging.getLogger(__name__)
 
 
+def _size_unconfirmed(item: Mapping) -> bool:
+    """A receipt line whose package size is still Claude's guess, asked about on A2."""
+    return item.get("doubt") == Doubt.SIZE
+
+
 async def save_scan_prices(session: AsyncSession, scan: InventoryScan) -> int:
-    """Copy a finished scan's priced receipt lines into `receipt_prices`. The caller commits."""
-    prices = receipt_prices(scan.items or [])
+    """Copy a finished scan's priced receipt lines into `receipt_prices`. The caller commits.
+
+    Lines whose package size A2 still asks about wait for a plan to confirm them (see
+    `confirmed_scan_items`), so a wrong guess never becomes a remembered price per gram.
+    """
+    prices = receipt_prices(i for i in scan.items or [] if not _size_unconfirmed(i))
     key = store_key(scan.store_name)
     bought_at = scan.created_at or datetime.now(UTC)
     rows = [
@@ -44,6 +55,70 @@ async def save_scan_prices(session: AsyncSession, scan: InventoryScan) -> int:
     ]
     if rows:
         await ReceiptPriceRepository(session).add_all(rows)
+    return len(rows)
+
+
+def confirmed_scan_items(
+    scans: Iterable[InventoryScan], inventory: Iterable[InventoryItem]
+) -> list[tuple[InventoryScan, dict]]:
+    """The scans' items as a plan prices them. A line whose size A2 asked about takes the
+    amount the user confirmed there (in the plan's inventory) as its package size; one they
+    didn't confirm, or confirmed without a weight, is left out."""
+    confirmed: dict[str, float] = {}
+    for inv in inventory:
+        if inv.quantity and inv.unit:
+            grams = size_grams(f"{inv.quantity:g} {inv.unit}")
+            if grams:
+                confirmed[name_key(inv.name)] = grams
+    items: list[tuple[InventoryScan, dict]] = []
+    for scan in scans:
+        for item in scan.items or []:
+            if not _size_unconfirmed(item):
+                items.append((scan, item))
+                continue
+            grams = confirmed.get(name_key(item.get("name", "")))
+            if grams:
+                count = item.get("package_count") or 1
+                items.append((scan, {**item, "package_grams": max(1, round(grams / count))}))
+    return items
+
+
+async def save_confirmed_prices(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    items: Sequence[tuple[InventoryScan, dict]],
+    store_name: str,
+) -> int:
+    """Remember the receipt lines whose size the user confirmed on A2 (from
+    `confirmed_scan_items`), once per scan and food. Commits, like `remembered_prices`."""
+    sized = [(scan, item) for scan, item in items if _size_unconfirmed(item)]
+    if not sized:
+        return 0
+    repo = ReceiptPriceRepository(session)
+    saved = await repo.name_keys_for_scans(user_id, {scan.id for scan, _ in sized})
+    rows = []
+    for scan, item in sized:
+        for name, price in receipt_prices([item]).items():
+            if (scan.id, name[:100]) in saved:
+                continue
+            saved.add((scan.id, name[:100]))
+            rows.append(
+                SavedReceiptPrice(
+                    user_id=user_id,
+                    scan_id=scan.id,
+                    # A receipt whose store couldn't be read counts as the plan's store.
+                    store_key=store_key(scan.store_name) or store_key(store_name),
+                    name_key=name[:100],
+                    price_key=price.price_key,
+                    package_grams=price.grams,
+                    price_cents=price.price_cents,
+                    label=price.label[:32],
+                    bought_at=scan.created_at or datetime.now(UTC),
+                )
+            )
+    if rows:
+        await repo.add_all(rows)
+        await session.commit()
     return len(rows)
 
 
