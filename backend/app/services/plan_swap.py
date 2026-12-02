@@ -1,8 +1,9 @@
 """Swapping a dish on A5 for one of the user's past recipes, with no Claude call.
 
-The user taps a meal and picks a recipe from one of their earlier plans. The recipe is copied
-into this plan, cooked on the cook day of the meal's window, and takes the place of the meal's
-dish in every unlocked meal of that window that ate it (one batch is one dish). Locked meals
+The user taps a meal and picks a recipe from one of their earlier plans (re-planned ones
+included) or another dish of this plan. It takes the place of the meal's dish in every
+unlocked meal of that batch (one batch is one dish). A dish this plan already cooks on the same
+day just takes those meals over; any other recipe is copied in, cooked on the batch's day. Locked meals
 keep their dish and portion, so the old dish stays when a locked meal still eats it.
 
 The copy is checked again against this plan's never-include terms, equipment, freezing and
@@ -65,6 +66,8 @@ class PastRecipe:
     week_start: date
     # Why it can't go into this meal, or [] when it can (the budget is only checked on swap).
     problems: list[str]
+    # One of this plan's own dishes rather than an earlier plan's.
+    in_this_plan: bool = False
 
 
 @dataclass
@@ -139,23 +142,38 @@ async def _load(session: AsyncSession, user: User, plan_id: uuid.UUID, meal_id: 
     )
 
 
+def _window_dishes(swap: _Swap) -> list[Recipe]:
+    """The dishes cooked on the meal's cook day after the swap, the new one aside."""
+    return [
+        r
+        for r in swap.plan.recipes
+        if r.cook_day == swap.window.cook_day and (swap.keep_old or r.id != swap.meal.recipe_id)
+    ]
+
+
+def _reuses(swap: _Swap, recipe: Recipe) -> bool:
+    """`recipe` is one of this plan's dishes from the same batch's cook day, so the meals just
+    move to it: nothing new is cooked."""
+    return recipe.plan_id == swap.plan.id and recipe.cook_day == swap.window.cook_day
+
+
 def _problems(swap: _Swap, recipe: Recipe) -> list[str]:
     """Why `recipe` can't take the meal's place, or []. Budget aside."""
+    if recipe.id == swap.meal.recipe_id:
+        return [f"{recipe.name} is already this meal's dish."]
+    if _reuses(swap, recipe):
+        # Already checked and cooked that day.
+        return []
     draft = _copy(swap, recipe)
-    in_plan = {_name_key(r.name) for r in swap.plan.recipes}
-    if _name_key(draft.name) in in_plan:
-        return [f"{draft.name} is already in this week's plan."]
+    window_dishes = _window_dishes(swap)
+    if _name_key(draft.name) in {_name_key(r.name) for r in window_dishes}:
+        return [f"{draft.name} is already cooked {swap.window.cook_day:%A}."]
     problems = recipe_problems(
         draft,
         equipment=swap.request.equipment,
         restricted_terms=swap.analysis.restricted_terms,
         needs_freezing=swap.window.needs_freezing,
     )
-    window_dishes = [
-        r
-        for r in swap.plan.recipes
-        if r.cook_day == swap.window.cook_day and (swap.keep_old or r.id != swap.meal.recipe_id)
-    ]
     minutes = sum(r.active_minutes for r in window_dishes) + draft.active_minutes
     if minutes > swap.request.session_minutes:
         problems.append(
@@ -166,7 +184,7 @@ def _problems(swap: _Swap, recipe: Recipe) -> list[str]:
 
 
 def _copy(swap: _Swap, recipe: Recipe) -> DraftRecipe:
-    """The past recipe as a dish of this plan, cooked on the meal's cook day."""
+    """The recipe as a new dish of this plan, cooked on the meal's cook day."""
     assert recipe.draft is not None
     return DraftRecipe.model_validate(recipe.draft).model_copy(
         update={"cook_day": swap.window.cook_day}
@@ -176,15 +194,23 @@ def _copy(swap: _Swap, recipe: Recipe) -> DraftRecipe:
 async def past_recipes(
     session: AsyncSession, user: User, plan_id: uuid.UUID, meal_id: uuid.UUID
 ) -> list[PastRecipe]:
-    """The user's past recipes that could replace this meal's dish, one per name (the most
-    recent), each with any reason it can't. Dishes already in this plan are left out."""
+    """The recipes that could replace this meal's dish, each with any reason it can't.
+
+    This plan's other dishes come first. A dish from the same cook day just takes the meals
+    over; one from another cook day is cooked again on this one. Then the user's earlier
+    plans' recipes (re-planned ones included), one per name, the most recent, leaving out
+    names this plan already has.
+    """
     swap = await _load(session, user, plan_id, meal_id)
-    in_plan = {_name_key(r.name) for r in swap.plan.recipes}
-    seen: set[str] = set()
-    found: list[PastRecipe] = []
+    found = [
+        PastRecipe(r, swap.plan.week_start, _problems(swap, r), in_this_plan=True)
+        for r in swap.plan.recipes
+        if r.id != swap.meal.recipe_id
+    ]
+    seen = {_name_key(r.name) for r in swap.plan.recipes}
     for recipe, week_start in await RecipeRepository(session).past_for_user(user.id, plan_id):
         key = _name_key(recipe.name)
-        if key in seen or key in in_plan:
+        if key in seen:
             continue
         seen.add(key)
         found.append(PastRecipe(recipe, week_start, _problems(swap, recipe)))
@@ -224,21 +250,28 @@ async def swap_meal(
     # One swap (or lock change racing a swap) at a time per user.
     await UserRepository(session).lock(user.id)
     swap = await _load(session, user, plan_id, meal_id)
-    recipe = await RecipeRepository(session).past_one_for_user(recipe_id, user.id, plan_id)
+    recipe = next((r for r in swap.plan.recipes if r.id == recipe_id), None)
+    if recipe is None:
+        recipe = await RecipeRepository(session).past_one_for_user(recipe_id, user.id, plan_id)
     if recipe is None:
         raise SwapNotFoundError
     problems = _problems(swap, recipe)
     if problems:
         raise SwapBlockedError(problems)
-    new = _copy(swap, recipe)
 
     old_id = swap.meal.recipe_id
     kept = [r for r in swap.plan.recipes if swap.keep_old or r.id != old_id]
     index = {r.id: i for i, r in enumerate(kept)}
-    new_index = len(kept)
-    drafts = [swap.drafts[r.id] for r in kept] + [new]
-    kcal = [r.kcal_per_serving for r in kept] + [recipe.kcal_per_serving]
-    protein = [r.protein_g_per_serving for r in kept] + [recipe.protein_g_per_serving]
+    drafts = [swap.drafts[r.id] for r in kept]
+    kcal = [r.kcal_per_serving for r in kept]
+    protein = [r.protein_g_per_serving for r in kept]
+    if _reuses(swap, recipe):
+        new_index = index[recipe.id]
+    else:
+        new_index = len(kept)
+        drafts.append(_copy(swap, recipe))
+        kcal.append(recipe.kcal_per_serving)
+        protein.append(recipe.protein_g_per_serving)
     moving = {m.id for m in swap.moving}
     meals = [
         FixedMeal(
@@ -258,11 +291,11 @@ async def swap_meal(
     if best is None:
         budget = dollars(request.budget_cents)
         raise SwapBlockedError(
-            [f"{new.name} would put this week over your {budget} budget, with room for prices."]
+            [f"{recipe.name} would put this week over your {budget} budget, with room for prices."]
         )
     fill_plan(swap.plan, best, pricer.plan_notes(best, request))
     await session.commit()
-    logger.info("plan %s: swapped %d meals to past recipe %s", plan_id, len(moving), recipe_id)
+    logger.info("plan %s: swapped %d meals to recipe %s", plan_id, len(moving), recipe_id)
     reloaded = await MealPlanRepository(session).get_for_user(plan_id, user.id)
     assert reloaded is not None
     return reloaded

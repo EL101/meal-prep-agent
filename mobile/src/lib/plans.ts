@@ -164,7 +164,7 @@ export const replanPlan = (planId: string, tz: string, answers?: PlanAnswers) =>
     body: JSON.stringify(answers ? { tz, answers } : { tz }),
   });
 
-/** A recipe from one of the user's earlier plans, offered as a swap for a meal. */
+/** A recipe offered as a swap for a meal: another dish of this plan, or one from an earlier plan. */
 export type PastRecipe = {
   id: string;
   name: string;
@@ -173,6 +173,8 @@ export type PastRecipe = {
   active_minutes: number;
   /** The week of the plan it was last in. */
   week_start: string;
+  /** One of this plan's own dishes (listed first). */
+  in_this_plan: boolean;
   /** Why it can't replace this meal, or [] when it can. The budget is checked on swap. */
   problems: string[];
 };

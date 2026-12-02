@@ -82,10 +82,18 @@ def test_past_recipes_list_the_users_other_plans(client, token):
     meal = first_meal_of(plan, "New bowl Sun")
     resp = client.get(past_url(plan, meal), headers=auth(token))
     assert resp.status_code == 200, resp.text
-    found = {r["name"]: r for r in resp.json()}
-    # One per name, from the earlier plan; none of this week's own dishes.
-    assert set(found) == set(recipe_names(first).values())
-    assert all(r["week_start"] == first["week_start"] for r in found.values())
+    listed = resp.json()
+    found = {r["name"]: r for r in listed}
+    # This week's other dishes first, then the re-planned earlier plan's, one per name.
+    own = set(recipe_names(plan).values()) - {recipe_names(plan)[meal["recipe_id"]]}
+    assert [r["name"] for r in listed[: len(own)]] == [
+        r["name"] for r in plan["recipes"] if r["name"] in own
+    ]
+    assert all(r["in_this_plan"] for r in listed[: len(own)])
+    past = listed[len(own) :]
+    assert {r["name"] for r in past} == set(recipe_names(first).values())
+    assert all(r["week_start"] == first["week_start"] and not r["in_this_plan"] for r in past)
+    assert len(listed) == len(found)
     assert found["Old bowl Sun"]["problems"] == []
     assert found["Old bowl Sun"]["kcal_per_serving"] > 0
 
@@ -256,11 +264,53 @@ def test_swap_rules(client, token):
     first, plan = two_plans(client, token)
     meal = first_meal_of(plan, "New bowl Sun")
     past = first["recipes"][0]
-    # A recipe from this same plan, or one that isn't the user's, isn't a past recipe.
-    own = plan["recipes"][1]
-    for recipe_id in (own["id"], str(uuid.uuid4())):
-        resp = client.post(swap_url(plan, meal), json={"recipe_id": recipe_id}, headers=auth(token))
-        assert resp.status_code == 404
+    resp = client.post(
+        swap_url(plan, meal), json={"recipe_id": str(uuid.uuid4())}, headers=auth(token)
+    )
+    assert resp.status_code == 404
+    # The meal's own dish isn't a swap.
+    resp = client.post(
+        swap_url(plan, meal), json={"recipe_id": meal["recipe_id"]}, headers=auth(token)
+    )
+    assert resp.status_code == 422
     other = make_token(sub=uuid.uuid4())
     resp = client.post(swap_url(plan, meal), json={"recipe_id": past["id"]}, headers=auth(other))
     assert resp.status_code == 404
+
+
+def test_swap_to_another_dish_of_the_same_cook_day(client, token):
+    _, plan = two_plans(client, token)
+    names = recipe_names(plan)
+    meal = first_meal_of(plan, "New bowl Sun 1")
+    batch = [m for m in plan["meals"] if m["recipe_id"] == meal["recipe_id"]]
+    target = next(r for r in plan["recipes"] if r["name"] == "New bowl Sun 2")
+
+    resp = client.post(swap_url(plan, meal), json={"recipe_id": target["id"]}, headers=auth(token))
+    assert resp.status_code == 200, resp.text
+    swapped = resp.json()
+    new_names = recipe_names(swapped)
+    # Nothing new is cooked: the batch's meals move to the other Sunday dish.
+    assert len(swapped["recipes"]) == len(plan["recipes"]) - 1
+    assert names[meal["recipe_id"]] not in new_names.values()
+    by_slot = {(m["date"], m["meal_number"]): m for m in swapped["meals"]}
+    for m in batch:
+        assert new_names[by_slot[(m["date"], m["meal_number"])]["recipe_id"]] == "New bowl Sun 2"
+    assert swapped["est_total_cents"] <= swapped["budget_cents"] * 0.95
+
+
+def test_swap_to_a_dish_from_another_cook_day_cooks_it_again(client, token):
+    _, plan = two_plans(client, token)
+    meal = first_meal_of(plan, "New bowl Sun 1")
+    sunday = next(r["cook_day"] for r in plan["recipes"] if r["name"] == "New bowl Sun 1")
+    wednesday = next(r for r in plan["recipes"] if r["name"] == "New bowl Wed 1")
+    listed = {r["id"]: r for r in client.get(past_url(plan, meal), headers=auth(token)).json()}
+    assert listed[wednesday["id"]]["in_this_plan"] and listed[wednesday["id"]]["problems"] == []
+
+    resp = client.post(
+        swap_url(plan, meal), json={"recipe_id": wednesday["id"]}, headers=auth(token)
+    )
+    assert resp.status_code == 200, resp.text
+    swapped = resp.json()
+    cooked = sorted(r["cook_day"] for r in swapped["recipes"] if r["name"] == "New bowl Wed 1")
+    assert cooked == sorted([sunday, wednesday["cook_day"]])
+    assert len(swapped["recipes"]) == len(plan["recipes"])

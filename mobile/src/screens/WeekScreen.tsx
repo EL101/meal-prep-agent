@@ -140,7 +140,7 @@ function MealRow({
         style={({ pressed }) => [styles.lockButton, pressed && styles.pressed, meal.locked && styles.swapOff]}
         accessibilityRole="button"
         accessibilityLabel={`Swap ${name}, ${weekdayName(parseDay(meal.date))} meal ${meal.meal_number}`}
-        accessibilityHint={meal.locked ? 'Unlock this meal to swap it' : 'Pick one of your past recipes instead'}
+        accessibilityHint={meal.locked ? 'Unlock this meal to swap it' : 'Pick another dish from this week or a past recipe'}
         accessibilityState={{ disabled: meal.locked }}
       >
         <SwapIcon size={20} color={colors.inkMuted} />

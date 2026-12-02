@@ -14,7 +14,7 @@ import { weekStyles } from './WeekScreen';
 
 type Load = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; recipes: PastRecipe[] };
 
-// Swap a meal on A5 for one of the user's past recipes. The recipe replaces the meal's dish in
+// Swap a meal on A5 for another dish of this week or one of the user's past recipes. The recipe replaces the meal's dish in
 // every unlocked meal of the same batch, and the week is re-priced under the same budget.
 export default function SwapScreen({ plan, meal }: { plan: Plan; meal: PlannedMeal }) {
   const insets = useSafeAreaInsets();
@@ -76,7 +76,7 @@ export default function SwapScreen({ plan, meal }: { plan: Plan; meal: PlannedMe
           {recipe?.name ?? 'This meal'}
         </Text>
         <Text style={styles.intro}>
-          Pick one of your past recipes. It takes the place of this dish in {changing}{' '}
+          Pick another dish from this week or one of your past recipes. It takes the place of this dish in {changing}{' '}
           {changing === 1 ? 'meal' : 'meals'}
           {cookDay ? ` cooked ${weekdayName(cookDay)}` : ''}, and your week is re-priced under the same budget. Locked meals stay as they are.
         </Text>
@@ -104,20 +104,27 @@ export default function SwapScreen({ plan, meal }: { plan: Plan; meal: PlannedMe
 
         {load.kind === 'ready' && load.recipes.length === 0 ? (
           <Text style={[styles.muted, styles.empty]}>
-            No past recipes yet. Dishes from your earlier plans show up here, ready to swap in.
+            Nothing to swap in yet. Dishes from your earlier plans show up here.
           </Text>
         ) : null}
 
-        {load.kind === 'ready' && load.recipes.length > 0 ? (
-          <View style={[weekStyles.card, styles.list]}>
-            {load.recipes.map((past, i) => (
-              <View key={past.id}>
-                {i > 0 ? <View style={weekStyles.hr} /> : null}
-                <PastRow past={past} busy={busy === past.id} disabled={busy !== null} onPick={() => pick(past)} />
+        {load.kind === 'ready'
+          ? sections(load.recipes).map(({ title, recipes }) => (
+              <View key={title}>
+                <Text style={styles.sectionLabel} accessibilityRole="header">
+                  {title}
+                </Text>
+                <View style={weekStyles.card}>
+                  {recipes.map((past, i) => (
+                    <View key={past.id}>
+                      {i > 0 ? <View style={weekStyles.hr} /> : null}
+                      <PastRow past={past} busy={busy === past.id} disabled={busy !== null} onPick={() => pick(past)} />
+                    </View>
+                  ))}
+                </View>
               </View>
-            ))}
-          </View>
-        ) : null}
+            ))
+          : null}
       </ScrollView>
     </View>
   );
@@ -149,7 +156,9 @@ function PastRow({
         <Text style={styles.details}>
           {formatNumber(past.kcal_per_serving)} kcal · {past.protein_g_per_serving} g protein a serving · {past.active_minutes} min
         </Text>
-        <Text style={styles.details}>From the week of {monthDay(parseDay(past.week_start))}</Text>
+        {past.in_this_plan ? null : (
+          <Text style={styles.details}>From the week of {monthDay(parseDay(past.week_start))}</Text>
+        )}
         {past.problems.map((p) => (
           <Text key={p} style={styles.problem}>
             {p}
@@ -159,6 +168,14 @@ function PastRow({
       {busy ? <ActivityIndicator color={colors.tomato} /> : null}
     </Pressable>
   );
+}
+
+/** This week's other dishes, then past recipes; empty sections left out. */
+function sections(recipes: PastRecipe[]) {
+  return [
+    { title: 'This week', recipes: recipes.filter((r) => r.in_this_plan) },
+    { title: 'Past recipes', recipes: recipes.filter((r) => !r.in_this_plan) },
+  ].filter((s) => s.recipes.length > 0);
 }
 
 /** What to show when a swap didn't go through: every reason it was blocked, or the error. */
@@ -196,7 +213,16 @@ const styles = StyleSheet.create({
   retryText: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.link },
   errorBox: { marginTop: 16, padding: 12, borderRadius: 12, backgroundColor: colors.tomatoTint, gap: 4 },
   errorText: { fontFamily: fonts.semiBold, fontSize: 14, lineHeight: 20, color: colors.tomatoTintText },
-  list: { marginTop: 20 },
+  sectionLabel: {
+    marginTop: 24,
+    marginBottom: 8,
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+    lineHeight: 16,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    color: colors.inkMuted,
+  },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 16 },
   rowText: { flex: 1, minWidth: 0 },
   pressed: { opacity: 0.6 },

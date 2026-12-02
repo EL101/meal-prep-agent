@@ -120,7 +120,8 @@ _MEAL_NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "Meal not found")
 async def read_past_recipes(
     plan_id: uuid.UUID, meal_id: uuid.UUID, user: CurrentUserDep, session: SessionDep
 ) -> list[PastRecipeRead]:
-    """The user's recipes from earlier plans that could replace this meal's dish, newest first.
+    """Recipes that could replace this meal's dish: this plan's other dishes first, then the
+    user's earlier plans' recipes (re-planned ones included), newest first.
 
     Each says why it can't, if it can't; the budget is only checked by the swap itself.
     """
@@ -138,6 +139,7 @@ async def read_past_recipes(
             protein_g_per_serving=p.recipe.protein_g_per_serving,
             active_minutes=p.recipe.active_minutes,
             week_start=p.week_start,
+            in_this_plan=p.in_this_plan,
             problems=p.problems,
         )
         for p in found
@@ -153,7 +155,7 @@ async def swap_meal(
     session: SessionDep,
     pricer: PlanPricerDep,
 ) -> PlanRead:
-    """Swap the meal's dish for a past recipe, in every unlocked meal of its cook day's batch,
+    """Swap the meal's dish for another recipe, in every unlocked meal of its cook day's batch,
     and re-price the week under the same budget cap. Free: no Claude call, no quota.
 
     422 with the reasons when the recipe doesn't fit (never-include, equipment, cook time,

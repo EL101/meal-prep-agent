@@ -198,7 +198,8 @@ class MealLockUpdate(BaseModel):
 
 
 class PastRecipeRead(BaseModel):
-    """A recipe from one of the user's earlier plans, offered as a swap for a meal."""
+    """A recipe offered as a swap for a meal: another dish of this plan, or one from an
+    earlier plan."""
 
     id: uuid.UUID
     name: str
@@ -207,6 +208,8 @@ class PastRecipeRead(BaseModel):
     active_minutes: int
     # The week of the plan it was last in.
     week_start: date
+    # One of this plan's own dishes, listed first.
+    in_this_plan: bool
     # Why it can't replace this meal (never-include, equipment, freezing, cook time), or []
     # when it can. The budget is checked when swapping.
     problems: list[str]
