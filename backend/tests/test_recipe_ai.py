@@ -39,7 +39,9 @@ def drafter(stop_reason: str = "end_turn", requests: list | None = None) -> Clau
     client = anthropic.AsyncAnthropic(
         api_key="test", http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
     )
-    return ClaudeRecipeDrafter("test", "claude-opus-5-5", client=client)
+    return ClaudeRecipeDrafter(
+        "test", "claude-opus-5-5", client=client, fast_model="claude-haiku-5-5"
+    )
 
 
 async def test_structured_output_and_token_counts():
@@ -51,7 +53,9 @@ async def test_structured_output_and_token_counts():
     (body,) = requests
     assert body["output_config"]["format"]["type"] == "json_schema"
     assert body["thinking"] == {"type": "adaptive"}
-    assert body["fallbacks"] == "default"
+    # Reading the request is lookup work, on the fast model (which has no fallback).
+    assert body["model"] == "claude-haiku-5-5"
+    assert "fallbacks" not in body
 
 
 async def test_refusal_fails_the_plan():

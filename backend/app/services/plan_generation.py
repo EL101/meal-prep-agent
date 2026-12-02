@@ -37,7 +37,7 @@ from app.repositories.inventory_scan import InventoryScanRepository
 from app.repositories.meal_plan import MealPlanRepository
 from app.schemas.plan import PlanRequest
 from app.services.kroger import KrogerClient, KrogerError
-from app.services.nutrition import NutritionSource
+from app.services.nutrition import Nutrients, NutritionSource, agrees, nutrient_key
 from app.services.planning_rules import (
     FRIDGE_DAYS,
     CookWindow,
@@ -414,15 +414,16 @@ class PlanGenerator:
         return Attempt(candidate, feedback, fits=not feedback)
 
     async def _nutrition(self, recipes: list[DraftRecipe]) -> tuple[list[int], list[int]]:
+        found = await self.nutrition.lookup_many(
+            [ing.name for recipe in recipes for ing in recipe.ingredients]
+        )
         kcal, protein = [], []
         for recipe in recipes:
             k = p = 0.0
             for ing in recipe.ingredients:
-                found = await self.nutrition.lookup(ing.name)
-                per_k = found.kcal_per_100g if found else ing.est_kcal_per_100g
-                per_p = found.protein_g_per_100g if found else ing.est_protein_g_per_100g
-                k += serving_grams(ing) * max(0.0, per_k) / 100
-                p += serving_grams(ing) * max(0.0, per_p) / 100
+                per = _per_100g(ing, found.get(nutrient_key(ing.name)))
+                k += serving_grams(ing) * max(0.0, per.kcal_per_100g) / 100
+                p += serving_grams(ing) * max(0.0, per.protein_g_per_100g) / 100
             kcal.append(max(1, round(k)))
             protein.append(round(p))
         return kcal, protein
@@ -582,6 +583,25 @@ def _kept_dishes(
             kept[w].append(meal.recipe)
         usable.append(meal)
     return kept, usable
+
+
+def _per_100g(ing: DraftIngredient, usda: Nutrients | None) -> Nutrients:
+    """USDA's values when it has a match that's close to Claude's estimate, else the estimate."""
+    estimate = Nutrients(ing.est_kcal_per_100g, ing.est_protein_g_per_100g)
+    if usda is None:
+        return estimate
+    if not agrees(usda, estimate):
+        logger.warning(
+            "USDA values for %r (%g kcal, %g g protein) are far from the estimate (%g, %g); "
+            "using the estimate",
+            ing.name,
+            usda.kcal_per_100g,
+            usda.protein_g_per_100g,
+            estimate.kcal_per_100g,
+            estimate.protein_g_per_100g,
+        )
+        return estimate
+    return usda
 
 
 def serving_grams(ing: DraftIngredient) -> int:

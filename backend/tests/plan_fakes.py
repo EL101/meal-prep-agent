@@ -123,6 +123,6 @@ class FakeNutrition:
         self.table = table or {}
         self.lookups: list[str] = []
 
-    async def lookup(self, name: str) -> Nutrients | None:
-        self.lookups.append(name)
-        return self.table.get(name)
+    async def lookup_many(self, names) -> dict[str, Nutrients | None]:
+        self.lookups.extend(names)
+        return {n: self.table.get(n) for n in names}

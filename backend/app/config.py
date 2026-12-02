@@ -31,10 +31,17 @@ class Settings(BaseSettings):
     # process, which is fine for local dev but loses jobs on restart.
     redis_url: str = ""
     anthropic_api_key: str = ""
+    # Writes the recipes and reads kitchen photos.
     anthropic_model: str = "claude-opus-5-5"
+    # Lookup work: reading the request's never-include list and kitchen items, and matching
+    # ingredients to USDA entries.
+    anthropic_fast_model: str = "claude-haiku-5-5"
     # USDA FoodData Central key (https://fdc.nal.usda.gov/api-key-signup). Without one,
     # nutrition comes from Claude's per-ingredient estimates.
     usda_api_key: str = ""
+    # Seconds the fast model may spend matching a plan's new ingredients to USDA entries
+    # before the plan uses Claude's estimates for them.
+    usda_match_seconds: int = 60
     # BLS API key (free: https://data.bls.gov/registrationEngine/). Optional: without it the
     # daily price refresh uses the keyless API, limited to 25 requests a day.
     bls_api_key: str = ""

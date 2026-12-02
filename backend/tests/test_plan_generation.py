@@ -154,12 +154,20 @@ async def test_one_cook_day_asks_for_freezer_friendly_dishes():
 
 
 async def test_usda_nutrition_wins_over_claudes_estimate():
-    # USDA says this "chicken breast" has no protein: the plan should then lack protein.
-    nutrition = FakeNutrition({"chicken breast": Nutrients(165, 0)})
-    best, notes = await generator(nutrition=nutrition).generate(request(), SUNDAY)
+    # Claude estimated 165 kcal and 31 g protein per 100 g; USDA's 120 kcal is close enough.
+    base, _ = await generator().generate(request(), SUNDAY)
+    nutrition = FakeNutrition({"chicken breast": Nutrients(120, 31)})
+    best, _ = await generator(nutrition=nutrition).generate(request(), SUNDAY)
     assert "chicken breast" in nutrition.lookups
-    assert best.protein[0] < 20
-    assert any("protein" in n for n in notes)
+    assert best.kcal[0] == base.kcal[0] - 67  # 150 g at 45 kcal per 100 g less, rounded
+
+
+async def test_usda_match_far_from_the_estimate_is_ignored():
+    # A match with no protein for chicken is the wrong food: the estimate stands.
+    base, _ = await generator().generate(request(), SUNDAY)
+    nutrition = FakeNutrition({"chicken breast": Nutrients(165, 0)})
+    best, _ = await generator(nutrition=nutrition).generate(request(), SUNDAY)
+    assert best.protein[0] == base.protein[0]
 
 
 async def test_kitchen_items_and_staples_are_free():
