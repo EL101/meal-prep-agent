@@ -348,3 +348,24 @@ def test_swap_to_a_dish_from_another_cook_day_cooks_it_again(client, token):
     cooked = sorted(r["cook_day"] for r in swapped["recipes"] if r["name"] == "New bowl Wed 1")
     assert cooked == sorted([sunday, wednesday["cook_day"]])
     assert len(swapped["recipes"]) == len(plan["recipes"])
+
+
+def test_plans_made_before_swaps_cant_swap(client, token):
+    first, plan = two_plans(client, token)
+    meal = first_meal_of(plan, "New bowl Sun")
+    past = next(r for r in first["recipes"] if r["name"] == "Old bowl Sun")
+
+    async def forget_analysis():
+        # As on plans made before the expanded never-include terms were kept.
+        async with client.sessionmaker() as session:
+            row = await session.get(MealPlan, uuid.UUID(plan["id"]))
+            row.analysis = None
+            await session.commit()
+
+    client.portal.call(forget_analysis)
+    resp = client.get(past_url(plan, meal), headers=auth(token))
+    assert resp.status_code == 409
+    assert "before swaps" in resp.json()["detail"]
+    resp = client.post(swap_url(plan, meal), json={"recipe_id": past["id"]}, headers=auth(token))
+    assert resp.status_code == 409
+    assert client.get(f"/plans/{plan['id']}", headers=auth(token)).json() == plan

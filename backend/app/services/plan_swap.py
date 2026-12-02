@@ -92,21 +92,6 @@ def _name_key(name: str) -> str:
     return " ".join(words(name))
 
 
-def _analysis(plan: MealPlan, request: PlanRequest) -> RequestAnalysis:
-    """What Claude read from the plan's request, or, for plans made before it was kept, the
-    never-include tags as given, staples on hand (the usual answer) and no kitchen items (so
-    no kitchen item is priced as free that wasn't)."""
-    if plan.analysis:
-        return RequestAnalysis.model_validate(plan.analysis)
-    return RequestAnalysis(
-        restricted_terms=request.restricted_ingredients,
-        dish_count=None,
-        staples_on_hand=True,
-        taste_notes="",
-        inventory=[],
-    )
-
-
 async def _load(session: AsyncSession, user: User, plan_id: uuid.UUID, meal_id: uuid.UUID) -> _Swap:
     plan = await MealPlanRepository(session).get_for_user(plan_id, user.id)
     if plan is None:
@@ -118,7 +103,9 @@ async def _load(session: AsyncSession, user: User, plan_id: uuid.UUID, meal_id: 
         raise SwapNotAllowedError("Only a finished plan can swap meals.")
     if meal.locked:
         raise SwapNotAllowedError("This meal is locked. Unlock it to swap it.")
-    if any(r.draft is None for r in plan.recipes):
+    # Plans made before swaps have no drafts, or no expanded never-include terms to check
+    # against (only the tags as typed, which would let "satay sauce" past "peanuts").
+    if plan.analysis is None or any(r.draft is None for r in plan.recipes):
         raise SwapNotAllowedError("This plan was made before swaps, so its meals can't be swapped.")
 
     request = PlanRequest.model_validate(plan.inputs)
@@ -134,7 +121,7 @@ async def _load(session: AsyncSession, user: User, plan_id: uuid.UUID, meal_id: 
         plan=plan,
         meal=meal,
         request=request,
-        analysis=_analysis(plan, request),
+        analysis=RequestAnalysis.model_validate(plan.analysis),
         windows=windows,
         window=window,
         drafts={r.id: DraftRecipe.model_validate(r.draft) for r in plan.recipes},
