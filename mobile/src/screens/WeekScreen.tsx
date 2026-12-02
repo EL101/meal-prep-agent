@@ -4,8 +4,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { LockIcon, RefreshIcon, SnowflakeIcon, UnlockIcon } from '../components/Icons';
-import { ApiError } from '../lib/api';
-import { deviceTimeZone, replanPlan, type Plan, type PlannedMeal, type Quota, type Recipe } from '../lib/plans';
+import { type Plan, type PlannedMeal, type Quota, type Recipe } from '../lib/plans';
 import { formatNumber } from '../plan/draft';
 import { useCurrentPlan } from '../plan/useCurrentPlan';
 import {
@@ -164,12 +163,10 @@ function QuotaLine({ plan, quota, flushLocks }: { plan: Plan; quota: Quota | nul
       try {
         // The new plan keeps the locks saved on the server, so let any lock just pressed land.
         await flushLocks();
-        const next = await replanPlan(plan.id, deviceTimeZone());
-        router.push({ pathname: '/plan/planning', params: { id: next.id } });
-      } catch (e) {
-        const pending = pendingId(e);
-        if (pending) router.push({ pathname: '/plan/planning', params: { id: pending } });
-        else setError(e instanceof ApiError ? e.message : 'Couldn’t start a re-plan.');
+        // The flow opens at A1 with every answer from this plan filled in; A4 starts the re-plan.
+        router.push({ pathname: '/plan', params: { replan: plan.id } });
+      } catch {
+        setError('Couldn’t save your locked meals. Try again.');
       } finally {
         setBusy(false);
       }
@@ -181,7 +178,7 @@ function QuotaLine({ plan, quota, flushLocks }: { plan: Plan; quota: Quota | nul
           disabled={busy}
           style={({ pressed }) => [styles.replan, pressed && styles.pressed]}
           accessibilityRole="button"
-          accessibilityHint="Makes a new plan for this week that keeps your locked meals"
+          accessibilityHint="Opens your answers to change, then makes a new plan for this week that keeps your locked meals"
           accessibilityState={{ busy, disabled: busy }}
         >
           {busy ? <ActivityIndicator size="small" color={colors.link} /> : <RefreshIcon size={16} color={colors.link} />}
@@ -212,12 +209,6 @@ function QuotaLine({ plan, quota, flushLocks }: { plan: Plan; quota: Quota | nul
       <Text style={styles.quotaValue}>{shortDate(nextPlanDay(plan))}</Text>
     </View>
   );
-}
-
-function pendingId(e: unknown): string | null {
-  if (!(e instanceof ApiError) || e.status !== 409) return null;
-  const id = (e.body as { detail?: { pending_plan_id?: unknown } } | undefined)?.detail?.pending_plan_id;
-  return typeof id === 'string' && id ? id : null;
 }
 
 export const weekStyles = StyleSheet.create({

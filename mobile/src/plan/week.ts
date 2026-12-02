@@ -123,8 +123,12 @@ export function priceNote(items: GroceryItem[], storeName: string | null): strin
   if (toBuy.length > 0 && toBuy.every((i) => i.price_source === 'receipt')) {
     return 'Prices are from your receipts and may change in store.';
   }
-  if (toBuy.length > 0 && toBuy.every((i) => i.price_source === 'kroger')) {
-    return `Prices are ${storeName ?? 'Kroger'} estimates and may change in store.`;
-  }
-  return 'Prices are estimates from average US prices and may change in store.';
+  // Receipt prices win, then Kroger shelf prices, then average US prices (BLS or Claude).
+  const sources = new Set(toBuy.map((i) => i.price_source));
+  const parts: string[] = [];
+  if (sources.has('receipt')) parts.push('your receipts');
+  if (sources.has('kroger')) parts.push(`${storeName ?? 'Kroger'} shelf prices`);
+  if (sources.has('bls') || sources.has('estimate') || parts.length === 0) parts.push('average US prices');
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+  return `Prices are estimates from ${list} and may change in store.`;
 }

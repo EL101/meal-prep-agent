@@ -27,7 +27,15 @@
     "plugins": [
       "expo-router",
       "expo-font",
-      "expo-apple-authentication"
+      "expo-apple-authentication",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Muscle Mom reads your grocery receipts and fridge photos to plan meals with what you already have.",
+          "cameraPermission": "Muscle Mom uses the camera to photograph your grocery receipts and fridge.",
+          "microphonePermission": false
+        }
+      ]
     ]
   }
 }

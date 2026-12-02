@@ -1,7 +1,8 @@
 """Grocery prices: BLS average prices, with Claude's estimate for anything BLS doesn't cover.
 
 Prices are per whole package (a 2 lb bag of rice), since that's what the receipt shows.
-Kroger and receipt prices come in later PRs and will take precedence over these.
+Receipt prices (from kitchen scans) and Kroger shelf prices take precedence over these; see
+`PlanGenerator._store_packages`.
 
 `app/data/bls_prices.json` is the catalog: which BLS series each item maps to and its package
 size. Its prices are only a seed. The live prices come from the BLS API, refreshed daily into
@@ -10,12 +11,14 @@ the `grocery_prices` table (see `price_refresh`), and override the seed wherever
 
 import json
 import math
-from collections.abc import Mapping
+import statistics
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib import resources
 
 from app.models.grocery_item import GroceryCategory, PriceSource
+from app.services.recipe_checks import words
 
 
 @dataclass(frozen=True)
@@ -93,4 +96,90 @@ def package_for(
         label=est_label.strip() or f"{round(est_grams)} g",
         source=PriceSource.ESTIMATE,
         category=category,
+    )
+
+
+@dataclass(frozen=True)
+class ReceiptPrice:
+    """What one package cost on the user's receipt."""
+
+    grams: int
+    price_cents: int
+    label: str
+    # The BLS catalog item it is, if any (see `store_factor`).
+    price_key: str | None = None
+
+
+def receipt_prices(items: Iterable[Mapping]) -> dict[str, ReceiptPrice]:
+    """Receipt lines from scans, keyed by `name_key`, for lines with a price and a weight.
+
+    A line that paid for several packages is split into the price of one. When the same food
+    is on two receipts, the later one wins.
+    """
+    prices: dict[str, ReceiptPrice] = {}
+    for item in items:
+        cents = item.get("price_cents")
+        grams = item.get("package_grams")
+        if item.get("source") != PriceSource.RECEIPT or not cents or not grams:
+            continue
+        count = item.get("package_count") or 1
+        unit = (item.get("unit") or "").strip()
+        price_key = item.get("price_key")
+        prices[name_key(item.get("name", ""))] = ReceiptPrice(
+            grams=max(1, round(grams)),
+            price_cents=max(1, math.ceil(cents / count)),
+            label=(unit if unit and not unit[0].isdigit() and count == 1 else f"{round(grams)} g")[
+                :32
+            ],
+            price_key=price_key if price_key in bls_items() else None,
+        )
+    prices.pop("", None)
+    return prices
+
+
+def name_key(name: str) -> str:
+    """How ingredient, kitchen item and receipt names are matched: singular words, in order."""
+    return " ".join(words(name))
+
+
+# A store's factor needs this many different BLS items on its receipts, and stays in this range,
+# so one odd receipt line (a sale, a misread weight) can't swing every price in a plan.
+MIN_FACTOR_ITEMS = 3
+FACTOR_RANGE = (0.7, 1.5)
+
+
+def store_factor(
+    prices: Iterable[ReceiptPrice], latest_prices: Mapping[str, int] | None = None
+) -> float | None:
+    """How the user's store compares with BLS averages, from what they paid there.
+
+    The median, over BLS items on their receipts, of (receipt price per gram) / (BLS price per
+    gram). 1.12 means the store runs about 12% above average. None without enough items, or
+    when the store is within 3% of average.
+    """
+    by_key: dict[str, ReceiptPrice] = {}
+    for price in prices:
+        if price.price_key in bls_items():
+            by_key[price.price_key] = price  # The latest price per item wins.
+    if len(by_key) < MIN_FACTOR_ITEMS:
+        return None
+    ratios = []
+    for key, price in by_key.items():
+        item = bls_items()[key]
+        bls = item.package_at((latest_prices or {}).get(key, item.unit_price_cents))
+        ratios.append((price.price_cents / price.grams) / (bls.price_cents / bls.grams))
+    factor = min(max(statistics.median(ratios), FACTOR_RANGE[0]), FACTOR_RANGE[1])
+    return None if abs(factor - 1) < 0.03 else round(factor, 2)
+
+
+def scaled(package: Package, factor: float | None) -> Package:
+    """An average-priced package at the store's prices."""
+    if factor is None or package.source not in (PriceSource.BLS, PriceSource.ESTIMATE):
+        return package
+    return Package(
+        grams=package.grams,
+        price_cents=max(1, math.ceil(package.price_cents * factor)),
+        label=package.label,
+        source=package.source,
+        category=package.category,
     )

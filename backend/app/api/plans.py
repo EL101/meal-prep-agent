@@ -23,6 +23,11 @@ TzQuery = Annotated[TimeZone, Query(description="The user's IANA time zone, e.g.
 _NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "Plan not found")
 
 
+_SCAN_NOT_USABLE = HTTPException(
+    status.HTTP_422_UNPROCESSABLE_CONTENT, "A kitchen scan in this plan wasn't found."
+)
+
+
 @router.post("", response_model=PlanRead, status_code=status.HTTP_202_ACCEPTED)
 async def create_plan(
     body: PlanRequest,
@@ -34,6 +39,8 @@ async def create_plan(
     """Start making a plan. It comes back pending; poll `GET /plans/{id}` until it's ready."""
     try:
         plan = await plan_service.request_plan(session, user, settings, queue, body)
+    except plan_service.ScanNotUsableError:
+        raise _SCAN_NOT_USABLE from None
     except plan_service.QuotaExceededError as e:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
@@ -78,9 +85,12 @@ async def read_current_plan(
 
 
 @router.get("/{plan_id}", response_model=PlanRead)
-async def read_plan(plan_id: uuid.UUID, user: CurrentUserDep, session: SessionDep) -> PlanRead:
+async def read_plan(
+    plan_id: uuid.UUID, user: CurrentUserDep, session: SessionDep, settings: SettingsDep
+) -> PlanRead:
     try:
-        return PlanRead.model_validate(await plan_service.get_plan(session, user, plan_id))
+        plan = await plan_service.get_plan(session, user, plan_id, settings)
+        return PlanRead.model_validate(plan)
     except plan_service.PlanNotFoundError:
         raise _NOT_FOUND from None
 
@@ -114,9 +124,13 @@ async def replan(
     It comes back pending, like `POST /plans`.
     """
     try:
-        plan = await plan_service.replan(session, user, settings, queue, plan_id, body.tz)
+        plan = await plan_service.replan(
+            session, user, settings, queue, plan_id, body.tz, body.answers
+        )
     except plan_service.PlanNotFoundError:
         raise _NOT_FOUND from None
+    except plan_service.ScanNotUsableError:
+        raise _SCAN_NOT_USABLE from None
     except plan_service.PlanNotReadyError:
         raise HTTPException(status.HTTP_409_CONFLICT, "Only a finished plan can be re-planned.")
     except plan_service.PlanInProgressError as e:

@@ -4,7 +4,10 @@
    preferences, and weighs the kitchen items.
 2. Claude drafts recipes for each cook session.
 3. Code checks every recipe (never-include, equipment, freezing, hands-on time).
-4. Nutrition (USDA, else Claude's estimate) and prices (BLS, else Claude's estimate).
+4. Nutrition (USDA, else Claude's estimate) and prices: the user's receipt (this plan's scans,
+   then receipts from the same store in the last 60 days), else the Kroger shelf price at a
+   Kroger store, else BLS or Claude's estimate, scaled by the store's factor when the user's
+   receipts show how that store compares with average prices.
 5. The solver sets portions and packages under the budget cap.
 6. A plan that doesn't fit goes back to Claude, up to `plan_max_retries` times. After that
    the best plan under budget is saved with a note on the missed goal. A plan is never saved
@@ -18,7 +21,7 @@ import asyncio
 import logging
 import math
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 
@@ -30,8 +33,10 @@ from app.models.meal_plan import MealPlan, PlanStatus
 from app.models.planned_meal import PlannedMeal
 from app.models.recipe import Recipe
 from app.repositories.grocery_price import GroceryPriceRepository
+from app.repositories.inventory_scan import InventoryScanRepository
 from app.repositories.meal_plan import MealPlanRepository
 from app.schemas.plan import PlanRequest
+from app.services.kroger import KrogerClient, KrogerError
 from app.services.nutrition import NutritionSource
 from app.services.planning_rules import (
     FRIDGE_DAYS,
@@ -40,7 +45,18 @@ from app.services.planning_rules import (
     cook_windows,
     unique_dish_counts,
 )
-from app.services.pricing import Package, bls_catalog, bls_items, package_for
+from app.services.pricing import (
+    Package,
+    ReceiptPrice,
+    bls_catalog,
+    bls_items,
+    name_key,
+    package_for,
+    receipt_prices,
+    scaled,
+    store_factor,
+)
+from app.services.receipt_memory import as_price, as_prices, remembered_prices
 from app.services.recipe_ai import (
     CookSessionBrief,
     DraftIngredient,
@@ -62,6 +78,8 @@ from app.services.solver import Slot, SolverInput, SolverItem, SolverRecipe, Sol
 logger = logging.getLogger(__name__)
 
 GOAL_BAND = 0.10
+# Kroger product searches at once, per plan.
+KROGER_CONCURRENCY = 5
 
 
 @dataclass
@@ -130,6 +148,7 @@ class PlanGenerator:
         settings: Settings,
         solver: Callable[[SolverInput], SolverResult | None] = solve,
         refresh_prices: Callable[[AsyncSession], Awaitable[None]] | None = None,
+        kroger: KrogerClient | None = None,
     ) -> None:
         self.drafter = drafter
         self.nutrition = nutrition
@@ -138,6 +157,12 @@ class PlanGenerator:
         self.latest_prices: dict[str, int] = {}
         # Called with the job's session before prices are read (see price_refresh).
         self.refresh_prices = refresh_prices
+        # Shelf prices for plans at a Kroger store; None when Kroger isn't set up.
+        self.kroger = kroger
+        self.receipt_prices: Mapping[str, ReceiptPrice] = {}
+        self.kroger_location_id: str | None = None
+        # The store's prices relative to BLS averages, from the user's receipts; None if unknown.
+        self.price_factor: float | None = None
 
     async def generate(
         self,
@@ -145,8 +170,13 @@ class PlanGenerator:
         week_start,
         latest_prices: dict[str, int] | None = None,
         locked: Sequence[LockedMeal] = (),
+        receipts: Mapping[str, ReceiptPrice] | None = None,
+        price_factor: float | None = None,
     ) -> tuple[Candidate, list[str]]:
         self.latest_prices = latest_prices or {}
+        self.receipt_prices = receipts or {}
+        self.price_factor = price_factor
+        self.kroger_location_id = request.store.kroger_location_id
         windows = cook_windows(week_start, request.cook_days)
         counts = unique_dish_counts(windows, request.session_minutes, request.meals_per_day)
         kept, locked = _kept_dishes(windows, locked)
@@ -236,7 +266,14 @@ class PlanGenerator:
         if best.result.total_cents > request.budget_cents:
             raise PlanGenerationError("The plan went over budget, so no plan.")
 
-        return best, self._notes(best, request)
+        notes = self._notes(best, request)
+        if self.price_factor is not None:
+            change = round(abs(self.price_factor - 1) * 100)
+            notes.append(
+                f"Average prices are {change}% {'higher' if self.price_factor > 1 else 'lower'} "
+                f"here, to match your receipts from {request.store.name}."
+            )
+        return best, notes
 
     async def _try(
         self,
@@ -294,7 +331,8 @@ class PlanGenerator:
             window_of.extend([w] * len(kept))
 
         kcal, protein = await self._nutrition(recipes)
-        groceries = self._groceries(recipes, analysis)
+        store_packages = await self._store_packages(recipes, analysis)
+        groceries = self._groceries(recipes, analysis, store_packages)
         index = {g.key: g for g in groceries}
         data = SolverInput(
             recipes=[
@@ -395,8 +433,75 @@ class PlanGenerator:
             return f"bls:{ing.price_key}"
         return "name:" + " ".join(words(ing.name))
 
-    def _groceries(
+    async def _store_packages(
         self, recipes: list[DraftRecipe], analysis: RequestAnalysis
+    ) -> dict[str, Package]:
+        """Packages priced from the user's receipt or the Kroger store, by grocery line key.
+
+        A receipt price wins: it's what this user paid at their store. Lines without one get
+        the Kroger shelf price when the plan is for a Kroger store. Anything not found here
+        falls back to BLS or Claude's estimate in `_groceries`.
+        """
+        by_key: dict[str, list[DraftIngredient]] = {}
+        for recipe in recipes:
+            for ing in recipe.ingredients:
+                by_key.setdefault(self._key(ing), []).append(ing)
+
+        packages: dict[str, Package] = {}
+        to_look_up: list[tuple[str, DraftIngredient]] = []
+        for key, ings in by_key.items():
+            # Any of the line's names can match a receipt ("whole milk" and "milk" are one line).
+            receipt = next(
+                (
+                    found
+                    for i in ings
+                    for name in (i.inventory_name or "", i.name)
+                    if (found := self.receipt_prices.get(name_key(name))) is not None
+                ),
+                None,
+            )
+            ing = ings[0]
+            if receipt is not None:
+                packages[key] = Package(
+                    grams=receipt.grams,
+                    price_cents=receipt.price_cents,
+                    label=receipt.label,
+                    source=PriceSource.RECEIPT,
+                    category=ing.category,
+                )
+            elif not (analysis.staples_on_hand and is_staple(ing.name)):
+                to_look_up.append((key, ing))
+
+        if self.kroger is None or not self.kroger_location_id or not to_look_up:
+            return packages
+        kroger, location = self.kroger, self.kroger_location_id
+        limit = asyncio.Semaphore(KROGER_CONCURRENCY)
+
+        async def look_up(key: str, ing: DraftIngredient) -> None:
+            async with limit:
+                try:
+                    found = await kroger.price(location, ing.name)
+                except KrogerError as e:
+                    # One missing price shouldn't stop the plan; BLS or the estimate covers it.
+                    logger.warning("kroger price for %r failed: %s", ing.name, e)
+                    return
+            if found is not None:
+                packages[key] = Package(
+                    grams=found.grams,
+                    price_cents=found.price_cents,
+                    label=found.label[:32],
+                    source=PriceSource.KROGER,
+                    category=ing.category,
+                )
+
+        await asyncio.gather(*(look_up(key, ing) for key, ing in to_look_up))
+        return packages
+
+    def _groceries(
+        self,
+        recipes: list[DraftRecipe],
+        analysis: RequestAnalysis,
+        store_packages: Mapping[str, Package] | None = None,
     ) -> list[GroceryLine]:
         on_hand = {" ".join(words(i.name)): max(0, round(i.grams)) for i in analysis.inventory}
         lines: dict[str, GroceryLine] = {}
@@ -407,13 +512,17 @@ class PlanGenerator:
                     lines[key] = GroceryLine(
                         key=key,
                         name=ing.name.strip().capitalize(),
-                        package=package_for(
-                            ing.price_key,
-                            est_grams=ing.est_package_grams,
-                            est_price_cents=ing.est_package_price_cents,
-                            est_label=ing.est_package_label,
-                            category=ing.category,
-                            latest_prices=self.latest_prices,
+                        package=(store_packages or {}).get(key)
+                        or scaled(
+                            package_for(
+                                ing.price_key,
+                                est_grams=ing.est_package_grams,
+                                est_price_cents=ing.est_package_price_cents,
+                                est_label=ing.est_package_label,
+                                category=ing.category,
+                                latest_prices=self.latest_prices,
+                            ),
+                            self.price_factor,
                         ),
                         staple=analysis.staples_on_hand and is_staple(ing.name),
                     )
@@ -588,6 +697,22 @@ async def _latest_prices(
     return latest
 
 
+async def _receipt_prices(
+    session: AsyncSession, user_id: uuid.UUID, request: PlanRequest
+) -> tuple[dict[str, ReceiptPrice], list[ReceiptPrice]]:
+    """The receipt prices a plan uses, and the ones that say how its store compares with BLS.
+
+    Receipts from the same store in the last 60 days come first; the plan's own scans (the
+    user's own only) override them, whatever store their receipts are from.
+    """
+    rows = await remembered_prices(session, user_id, request.store.name, request.scan_ids)
+    scans = await InventoryScanRepository(session).many_for_user(request.scan_ids, user_id)
+    scans.sort(key=lambda s: s.created_at)
+    current = receipt_prices(item for scan in scans for item in scan.items or [])
+    # The factor's samples stay in purchase order, so the latest price of each BLS item counts.
+    return {**as_prices(rows), **current}, [as_price(row) for row in rows]
+
+
 async def _locked_meals(repo: MealPlanRepository, plan: MealPlan) -> tuple[list[LockedMeal], int]:
     """A re-plan's locked meals from the plan it re-plans, and how many can't be kept.
 
@@ -626,18 +751,27 @@ async def generate_plan(
         return
     request = PlanRequest.model_validate(plan.inputs)
     week_start = plan.week_start
+    user_id = plan.user_id
     error: str | None = None
     best = notes = None
     locked: list[LockedMeal] = []
     unkeepable = 0
     try:
-        # Inside the try, so a failed read marks the plan failed instead of leaving it pending.
-        locked, unkeepable = await _locked_meals(repo, plan)
-        # Covers the price reads too. The worker's job timeout is this plus a margin, so a
-        # slow plan is marked failed below instead of being cancelled and left pending.
+        # Covers every read too. The worker's job timeout is this plus a margin, so a slow
+        # plan is marked failed below instead of being cancelled and left pending; and inside
+        # the try, a failed read marks the plan failed too.
         async with asyncio.timeout(generator.settings.plan_deadline_seconds):
+            locked, unkeepable = await _locked_meals(repo, plan)
+            receipts, store_samples = await _receipt_prices(session, user_id, request)
             latest_prices = await _latest_prices(session, generator, plan_id)
-            best, notes = await generator.generate(request, week_start, latest_prices, locked)
+            best, notes = await generator.generate(
+                request,
+                week_start,
+                latest_prices,
+                locked,
+                receipts,
+                store_factor(store_samples, latest_prices),
+            )
             kept = len(best.locked_slots)
             if kept < len(locked) + unkeepable:
                 notes = [
@@ -656,7 +790,9 @@ async def generate_plan(
     # A deadline can interrupt the price refresh mid-transaction; start clean before saving.
     await session.rollback()
     plan = await repo.get_with_children(plan_id)
-    if plan is None:
+    if plan is None or plan.status != PlanStatus.PENDING:
+        # Gone, or failed as lost while this ran (see plan._fail_lost_plans).
+        logger.info("plan %s is no longer pending; not saving", plan_id)
         return
     plan.claude_input_tokens = generator.drafter.input_tokens
     plan.claude_output_tokens = generator.drafter.output_tokens

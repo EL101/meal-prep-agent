@@ -37,8 +37,15 @@ export type PlanInputs = {
   restricted_ingredients: string[];
 };
 
-export type PlanRequest = PlanInputs & {
+/** Every answer from A1 to A4: what a plan was made from. */
+export type PlanAnswers = PlanInputs & {
+  /** What's already in the kitchen: the items confirmed on A2. */
   inventory: InventoryItem[];
+  /** The kitchen scans those came from, for receipt prices. */
+  scan_ids: string[];
+};
+
+export type PlanRequest = PlanAnswers & {
   /** IANA time zone; sets which Sunday-to-Saturday week the plan is for. */
   tz: string;
 };
@@ -102,6 +109,8 @@ export type Plan = {
   store_name: string | null;
   /** The plan this one re-planned, if any. */
   replan_of_id: string | null;
+  /** The answers it was made from; Re-plan opens the flow with them. */
+  inputs: PlanAnswers;
   recipes: Recipe[];
   meals: PlannedMeal[];
   grocery_items: GroceryItem[];
@@ -142,11 +151,14 @@ export const setMealLocked = (planId: string, mealId: string, locked: boolean) =
     body: JSON.stringify({ locked }),
   });
 
-/** A new plan for the same week that keeps the locked meals (unlimited accounts). Comes back pending. */
-export const replanPlan = (planId: string, tz: string) =>
+/**
+ * A new plan for the same week that keeps the locked meals (unlimited accounts), from `answers`
+ * (or the plan's own answers when left out). Comes back pending.
+ */
+export const replanPlan = (planId: string, tz: string, answers?: PlanAnswers) =>
   apiFetch<Plan>(`/plans/${encodeURIComponent(planId)}/replan`, {
     method: 'POST',
-    body: JSON.stringify({ tz }),
+    body: JSON.stringify(answers ? { tz, answers } : { tz }),
   });
 
 /** The device's IANA time zone, or UTC if the runtime can't say. */

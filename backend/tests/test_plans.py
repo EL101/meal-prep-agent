@@ -242,6 +242,27 @@ def test_a_price_refresh_past_the_deadline_fails_the_plan(client, user_token):
     assert plan["status"] == "failed" and "took too long" in plan["error"]
 
 
+def test_a_slow_receipt_price_read_fails_the_plan_by_its_deadline(client, user_token, monkeypatch):
+    import anyio
+
+    from app.services import plan_generation
+
+    async def slow_receipts(session, user_id, request):
+        await anyio.sleep(5)
+        return {}, []
+
+    monkeypatch.setattr(plan_generation, "_receipt_prices", slow_receipts)
+    resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    client.portal.call(
+        run_plan_job,
+        client.sessionmaker,
+        client.plan_queue.plan_ids.pop(),
+        lambda: PlanGenerator(FakeDrafter(), FakeNutrition(), Settings(plan_deadline_seconds=1)),
+    )
+    plan = client.get(f"/plans/{resp.json()['id']}", headers=auth(user_token)).json()
+    assert plan["status"] == "failed" and "took too long" in plan["error"]
+
+
 def test_missing_anthropic_key_fails_the_plan(client, user_token):
     resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
     plan_id = client.plan_queue.plan_ids.pop()
@@ -597,3 +618,87 @@ def test_a_failed_locked_meal_read_fails_the_replan(client, unlimited_token, mon
         f"/plans/{plan['id']}/replan", json={"tz": TZ}, headers=auth(unlimited_token)
     )
     assert resp.status_code == 202
+
+
+def test_replan_with_edited_answers(client, unlimited_token):
+    plan = make_plan(client, unlimited_token, preferences="spicy")
+    # The plan carries its answers, so the flow can open with them filled in.
+    assert plan["inputs"]["preferences"] == "spicy"
+    assert plan["inputs"]["budget_cents"] == plan_body()["budget_cents"]
+    assert "tz" not in plan["inputs"]
+
+    answers = {k: v for k, v in plan["inputs"].items()} | {
+        "budget_cents": 8000,
+        "preferences": "no spice",
+    }
+    resp = client.post(
+        f"/plans/{plan['id']}/replan",
+        json={"tz": TZ, "answers": answers},
+        headers=auth(unlimited_token),
+    )
+    assert resp.status_code == 202, resp.text
+    new = resp.json()
+    assert new["replan_of_id"] == plan["id"]
+    assert new["budget_cents"] == 8000
+    assert new["inputs"]["preferences"] == "no spice"
+    assert new["week_start"] == plan["week_start"]
+
+    # Someone else's scan can't ride along.
+    run_plan_jobs(client)
+    bad = answers | {"scan_ids": [str(uuid.uuid4())]}
+    resp = client.post(
+        f"/plans/{new['id']}/replan",
+        json={"tz": TZ, "answers": bad},
+        headers=auth(unlimited_token),
+    )
+    assert resp.status_code == 422
+
+
+def age_plan(client, plan_id: str, by: timedelta) -> None:
+    async def run():
+        async with client.sessionmaker() as session:
+            plan = await session.get(MealPlan, uuid.UUID(plan_id))
+            plan.created_at -= by
+            await session.commit()
+
+    client.portal.call(run)
+
+
+LOST = timedelta(seconds=Settings().plan_deadline_seconds) + plan_service.STALE_PLAN_GRACE
+
+
+def test_a_lost_replan_fails_and_stops_blocking_the_week(client, unlimited_token):
+    plan = make_plan(client, unlimited_token)
+    url = f"/plans/{plan['id']}/replan"
+    lost = client.post(url, json={"tz": TZ}, headers=auth(unlimited_token)).json()
+    client.plan_queue.plan_ids.clear()  # The worker never ran it.
+
+    # Still within its deadline: the app keeps waiting.
+    age_plan(client, lost["id"], LOST - timedelta(minutes=1))
+    read = client.get(f"/plans/{lost['id']}", headers=auth(unlimited_token)).json()
+    assert read["status"] == "pending"
+
+    # Past it: the app is told, and the user can re-plan again.
+    age_plan(client, lost["id"], timedelta(minutes=2))
+    read = client.get(f"/plans/{lost['id']}", headers=auth(unlimited_token)).json()
+    assert read["status"] == "failed"
+    assert read["error"] == plan_service.STALE_PLAN_ERROR
+    again = client.post(url, json={"tz": TZ}, headers=auth(unlimited_token))
+    assert again.status_code == 202, again.text
+
+
+def test_a_lost_plan_frees_the_quota(client, user_token):
+    lost = client.post("/plans", json=plan_body(), headers=auth(user_token)).json()
+    client.plan_queue.plan_ids.clear()
+    age_plan(client, lost["id"], LOST + timedelta(minutes=1))
+    resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    assert resp.status_code == 202, resp.text
+
+
+def test_a_job_that_ends_after_its_plan_was_failed_as_lost_saves_nothing(client, user_token):
+    lost = client.post("/plans", json=plan_body(), headers=auth(user_token)).json()
+    age_plan(client, lost["id"], LOST + timedelta(minutes=1))
+    assert client.get(f"/plans/{lost['id']}", headers=auth(user_token)).json()["status"] == "failed"
+    run_plan_jobs(client)  # The slow job finally runs.
+    read = client.get(f"/plans/{lost['id']}", headers=auth(user_token)).json()
+    assert read["status"] == "failed" and read["meals"] == []

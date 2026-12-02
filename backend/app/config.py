@@ -47,6 +47,16 @@ class Settings(BaseSettings):
     # job_timeout (300) so the job records the failure instead of being cancelled.
     plan_deadline_seconds: int = 240
 
+    # Kitchen scans (A1, A2). Photos go to this private Supabase Storage bucket, which the API
+    # creates on first upload. Claude reads them in a job like plans, with its own deadline.
+    kitchen_photos_bucket: str = "kitchen-photos"
+    scan_deadline_seconds: int = 150
+
+    # Kroger API (https://developer.kroger.com, free), for live prices at Kroger stores.
+    # Without these, every store uses receipt and BLS prices.
+    kroger_client_id: str = ""
+    kroger_client_secret: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -9,12 +9,14 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
+from app.models.inventory_scan import ScanStatus
 from app.models.meal_plan import MealPlan, PlanStatus
 from app.models.planned_meal import PlannedMeal
 from app.models.user import User
+from app.repositories.inventory_scan import InventoryScanRepository
 from app.repositories.meal_plan import MealPlanRepository, PlannedMealRepository
 from app.repositories.user import UserRepository
-from app.schemas.plan import PlanInputs, PlanRequest
+from app.schemas.plan import PlanAnswers, PlanInputs, PlanRequest
 from app.services.plan_jobs import PlanJobQueue
 from app.services.planning_rules import local_today, week_start_on_or_after
 
@@ -23,6 +25,10 @@ logger = logging.getLogger(__name__)
 
 class PlanNotFoundError(Exception):
     pass
+
+
+class ScanNotUsableError(Exception):
+    """A scan in the request isn't this user's, or hasn't finished reading."""
 
 
 class PlanNotReadyError(Exception):
@@ -59,6 +65,26 @@ class Quota:
     @property
     def exhausted(self) -> bool:
         return self.remaining == 0
+
+
+# How long past its deadline a pending plan can be before its job counts as lost: a worker that
+# was down or restarted mid-plan. The job always ends a plan by its deadline otherwise.
+STALE_PLAN_GRACE = timedelta(minutes=5)
+STALE_PLAN_ERROR = "We couldn't finish this plan. Try again."
+
+
+async def _fail_lost_plans(
+    session: AsyncSession, user: User, settings: Settings, now: datetime
+) -> None:
+    """Fail the user's plans whose job was lost, so they stop blocking the week and the quota
+    and the app stops waiting on them. Done on read, since the worker may be what's down."""
+    cutoff = now - timedelta(seconds=settings.plan_deadline_seconds) - STALE_PLAN_GRACE
+    failed = await MealPlanRepository(session).fail_pending_created_before(
+        user.id, cutoff, STALE_PLAN_ERROR
+    )
+    if failed:
+        logger.warning("failed %d plans of user %s whose job was lost", failed, user.id)
+        await session.commit()
 
 
 def target_week(tz: str, now: datetime) -> date:
@@ -100,6 +126,8 @@ async def request_plan(
     plan counts against the quota; a failed one doesn't.
     """
     now = now or datetime.now(UTC)
+    await _check_scans(session, user, request.scan_ids)
+    await _fail_lost_plans(session, user, settings, now)
     # Hold the user's row so two requests at once can't both pass the quota check.
     await UserRepository(session).lock(user.id)
     quota = await get_quota(session, user, settings, request.tz, now)
@@ -123,6 +151,15 @@ async def request_plan(
     return await _save_and_queue(session, user, queue, plan)
 
 
+async def _check_scans(session: AsyncSession, user: User, scan_ids: list[uuid.UUID]) -> None:
+    """The scans must be the user's own and finished."""
+    if not scan_ids:
+        return
+    scans = await InventoryScanRepository(session).many_for_user(scan_ids, user.id)
+    if len(scans) != len(set(scan_ids)) or any(s.status != ScanStatus.READY for s in scans):
+        raise ScanNotUsableError
+
+
 async def replan(
     session: AsyncSession,
     user: User,
@@ -130,14 +167,19 @@ async def replan(
     queue: PlanJobQueue,
     plan_id: uuid.UUID,
     tz: str,
+    answers: PlanAnswers | None = None,
     now: datetime | None = None,
 ) -> MealPlan:
-    """Make a new plan for the same week from the same answers, keeping the locked meals.
+    """Make a new plan for the same week, keeping the locked meals.
+
+    It uses `answers` when given (the flow's answers, edited from the plan's), else the plan's
+    own answers.
 
     Only unlimited accounts can re-plan; everyone else gets one plan a week. The new plan
     counts toward the week like any other, and the old one stays as it was.
     """
     now = now or datetime.now(UTC)
+    await _fail_lost_plans(session, user, settings, now)
     await UserRepository(session).lock(user.id)
     repo = MealPlanRepository(session)
     source = await repo.get_for_user(plan_id, user.id)
@@ -151,13 +193,19 @@ async def replan(
     pending = await repo.pending_for_week(user.id, source.week_start)
     if pending is not None:
         raise PlanInProgressError(pending.id)
+    if answers is not None:
+        await _check_scans(session, user, answers.scan_ids)
+        inputs = answers.model_dump(mode="json")
+        budget_cents = answers.budget_cents
+    else:
+        inputs, budget_cents = source.inputs, source.budget_cents
 
     plan = MealPlan(
         user_id=user.id,
         week_start=source.week_start,
         status=PlanStatus.PENDING,
-        inputs={**source.inputs, "tz": tz},
-        budget_cents=source.budget_cents,
+        inputs={**inputs, "tz": tz},
+        budget_cents=budget_cents,
         replan_of_id=source.id,
         created_at=now,
         notes=[],
@@ -183,7 +231,14 @@ async def _save_and_queue(
     return reloaded
 
 
-async def get_plan(session: AsyncSession, user: User, plan_id: uuid.UUID) -> MealPlan:
+async def get_plan(
+    session: AsyncSession,
+    user: User,
+    plan_id: uuid.UUID,
+    settings: Settings,
+    now: datetime | None = None,
+) -> MealPlan:
+    await _fail_lost_plans(session, user, settings, now or datetime.now(UTC))
     plan = await MealPlanRepository(session).get_for_user(plan_id, user.id)
     if plan is None:
         raise PlanNotFoundError

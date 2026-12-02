@@ -4,10 +4,11 @@ import { useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AddChip, Chip, RemovableChip, Stepper } from '../../components/Controls';
+import DraftLoadFailed from '../../components/DraftLoadFailed';
 import FlowScreen, { FlowButton, FlowLoading } from '../../components/FlowScreen';
 import { ApiError } from '../../lib/api';
 import { config } from '../../lib/config';
-import { createPlan, deviceTimeZone } from '../../lib/plans';
+import { createPlan, deviceTimeZone, replanPlan } from '../../lib/plans';
 import {
   budgetErrors,
   cookDaysSummary,
@@ -46,6 +47,7 @@ export default function CookScreen() {
   usePreventRemove(busy, () => {});
 
   if (draft.status === 'loading') return <FlowLoading />;
+  if (draft.status === 'failed') return <DraftLoadFailed step={4} />;
 
   const errors = cookErrors(draft);
   const { min: minMinutes, max: maxMinutes, step: minuteStep } = LIMITS.sessionMinutes;
@@ -68,7 +70,11 @@ export default function CookScreen() {
     setBusy(true);
     setSubmitError(null);
     try {
-      const plan = await createPlan(toPlanRequest(draft, deviceTimeZone()));
+      const { tz, ...answers } = toPlanRequest(draft, deviceTimeZone());
+      // A re-plan keeps the plan's locked meals and its week; anything else is a new plan.
+      const plan = draft.replanOf
+        ? await replanPlan(draft.replanOf, tz, answers)
+        : await createPlan({ ...answers, tz });
       router.push({ pathname: '/plan/planning', params: { id: plan.id } });
     } catch (e) {
       // This week's plan is already being made: most likely the first try went through but its
@@ -100,7 +106,7 @@ export default function CookScreen() {
               {submitError}
             </Text>
           ) : null}
-          <FlowButton label="Plan my week" onPress={submit} busy={busy} />
+          <FlowButton label={draft.replanOf ? "Re-plan my week" : "Plan my week"} onPress={submit} busy={busy} />
         </>
       }
     >
@@ -255,7 +261,8 @@ function capitalize(s: string) {
 }
 
 function pendingPlanId(e: unknown): string | null {
-  if (!(e instanceof ApiError) || e.status !== 429) return null;
+  // 429 for a new plan over the weekly limit, 409 for a re-plan while one is being made.
+  if (!(e instanceof ApiError) || (e.status !== 429 && e.status !== 409)) return null;
   const id = (e.body as { detail?: { pending_plan_id?: unknown } } | undefined)?.detail?.pending_plan_id;
   return typeof id === 'string' && id ? id : null;
 }

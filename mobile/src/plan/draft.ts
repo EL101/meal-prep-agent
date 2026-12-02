@@ -1,6 +1,16 @@
-// The plan flow's answers (A3 budget and goals, A4 how you cook) as one draft, so going back
-// and forth between steps keeps everything. Pure functions only; usePlanDraft.tsx holds the state.
-import type { Equipment, PlanInputs, PlanRequest, Weekday } from '../lib/plans';
+// The plan flow's answers (A1 kitchen photos, A2 checked items, A3 budget and goals, A4 how you
+// cook) as one draft, so going back and forth between steps keeps everything. Pure functions
+// only; usePlanDraft.tsx holds the state.
+import type { Equipment, Plan, PlanAnswers, PlanInputs, PlanRequest, Weekday } from '../lib/plans';
+import {
+  confirmedInventory,
+  initialKitchen,
+  kitchenFromAnswers,
+  kitchenReducer,
+  usesScan,
+  type KitchenAction,
+  type KitchenState,
+} from './kitchen';
 
 export const WEEKDAYS: { day: Weekday; letter: string; name: string }[] = [
   { day: 'sun', letter: 'S', name: 'Sunday' },
@@ -37,8 +47,11 @@ export const LIMITS = {
 const FRIDGE_DAYS = 4;
 
 export type PlanDraft = {
-  /** 'loading' until GET /plans/defaults answers (or fails); the screens wait for it. */
-  status: 'loading' | 'ready';
+  /**
+   * 'loading' until GET /plans/defaults answers (or fails), or for a re-plan until its plan
+   * arrives; the screens wait for it. 'failed': the re-plan's plan couldn't load.
+   */
+  status: 'loading' | 'ready' | 'failed';
   // Number fields stay as typed text so a half-typed value survives going back.
   budget: string;
   storeName: string;
@@ -51,6 +64,10 @@ export type PlanDraft = {
   equipment: Equipment[];
   preferences: string;
   restricted: string[];
+  /** A1 and A2: photos, their scan, and the checked items. Only a re-plan prefills these. */
+  kitchen: KitchenState;
+  /** The plan being re-planned: the flow opened from its Re-plan button, with its answers. */
+  replanOf: string | null;
 };
 
 /** Used for a first plan, when there's no last plan to prefill from. */
@@ -90,6 +107,17 @@ export function draftFromInputs(inputs: PlanInputs): PlanDraft {
     equipment: [...inputs.equipment],
     preferences: inputs.preferences,
     restricted: [...inputs.restricted_ingredients],
+    kitchen: initialKitchen,
+    replanOf: null,
+  };
+}
+
+/** A re-plan's draft: every answer the plan was made from, kitchen items included. */
+export function draftFromPlan(plan: Pick<Plan, 'id' | 'inputs'>): PlanDraft {
+  return {
+    ...draftFromInputs(plan.inputs),
+    kitchen: kitchenFromAnswers(plan.inputs),
+    replanOf: plan.id,
   };
 }
 
@@ -98,6 +126,12 @@ export const initialDraft: PlanDraft = { ...draftFromInputs(FIRST_PLAN_INPUTS), 
 export type DraftAction =
   /** Defaults arrived (null: no last plan, or they couldn't load). */
   | { type: 'loaded'; inputs: PlanInputs | null }
+  /** Re-plan: the plan being re-planned arrived. */
+  | { type: 'loadedPlan'; plan: Pick<Plan, 'id' | 'inputs'> }
+  /** Re-plan: the plan being re-planned couldn't load. */
+  | { type: 'loadFailed' }
+  /** Loading again, after a failed load. */
+  | { type: 'reload' }
   | {
       type: 'set';
       patch: Partial<
@@ -111,14 +145,30 @@ export type DraftAction =
   | { type: 'toggleCookDay'; day: Weekday }
   | { type: 'toggleEquipment'; value: Equipment }
   | { type: 'addRestricted'; name: string }
-  | { type: 'removeRestricted'; name: string };
+  | { type: 'removeRestricted'; name: string }
+  /** A3's Kroger store picker: the store's name and its location id, for Kroger prices. */
+  | { type: 'pickKrogerStore'; name: string; locationId: string }
+  | KitchenAction;
 
 export function draftReducer(draft: PlanDraft, action: DraftAction): PlanDraft {
   switch (action.type) {
     case 'loaded':
       // Only the first answer counts, and never over answers already being edited.
       if (draft.status !== 'loading') return draft;
-      return draftFromInputs(action.inputs ?? FIRST_PLAN_INPUTS);
+      // A1 can add photos before defaults arrive; keep them.
+      return { ...draftFromInputs(action.inputs ?? FIRST_PLAN_INPUTS), kitchen: draft.kitchen };
+    case 'loadedPlan': {
+      if (draft.status !== 'loading') return draft;
+      const next = draftFromPlan(action.plan);
+      // A kitchen changed on A1 before the plan arrived (photos added, or Skip) is the
+      // user's answer; only an untouched one takes the plan's kept items.
+      const answered = draft.kitchen.mode === 'skip' || draft.kitchen.photos.length > 0;
+      return answered ? { ...next, kitchen: draft.kitchen } : next;
+    }
+    case 'loadFailed':
+      return draft.status === 'loading' ? { ...draft, status: 'failed' } : draft;
+    case 'reload':
+      return draft.status === 'failed' ? { ...draft, status: 'loading' } : draft;
     case 'set':
       if (action.patch.storeName !== undefined && action.patch.storeName !== draft.storeName) {
         // A Kroger location id belongs to the store it was picked with.
@@ -160,6 +210,10 @@ export function draftReducer(draft: PlanDraft, action: DraftAction): PlanDraft {
     }
     case 'removeRestricted':
       return { ...draft, restricted: draft.restricted.filter((r) => r !== action.name) };
+    case 'pickKrogerStore':
+      return { ...draft, storeName: action.name.slice(0, 100), krogerLocationId: action.locationId };
+    default:
+      return { ...draft, kitchen: kitchenReducer(draft.kitchen, action) };
   }
 }
 
@@ -226,8 +280,9 @@ export function toPlanRequest(draft: PlanDraft, tz: string): PlanRequest {
     equipment: draft.equipment,
     preferences: draft.preferences.trim(),
     restricted_ingredients: draft.restricted,
-    // Photo scanning (A1, A2) comes later; for now every plan starts from an empty kitchen.
-    inventory: [],
+    // The items checked on A2, and their scan so the plan can use receipt prices.
+    inventory: confirmedInventory(draft.kitchen),
+    scan_ids: usesScan(draft.kitchen) && draft.kitchen.scan ? [draft.kitchen.scan.id] : [],
     tz,
   };
 }

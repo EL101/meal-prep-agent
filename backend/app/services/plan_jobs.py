@@ -1,4 +1,4 @@
-"""Queueing plan generation jobs.
+"""Queueing background jobs: plan generation, and reading kitchen scan photos.
 
 With REDIS_URL set, jobs go to Redis and the arq worker (`app/worker.py`) runs them. Without
 it, the API runs each job in its own process: fine for local dev, but a restart loses jobs.
@@ -14,18 +14,25 @@ from arq.connections import RedisSettings
 
 from app.config import Settings
 from app.db import SessionLocal
+from app.services.kitchen_ai import ClaudeKitchenReader
+from app.services.kroger import kroger_client
 from app.services.nutrition import NoNutritionSource, NutritionSource, UsdaNutrition
+from app.services.photo_storage import SupabasePhotoStorage
 from app.services.plan_generation import PlanGenerator, run_plan_job
 from app.services.price_refresh import refresh_if_stale
 from app.services.recipe_ai import ClaudeRecipeDrafter
+from app.services.scan import run_scan_job
 
 logger = logging.getLogger(__name__)
 
 JOB_NAME = "generate_plan_job"
+SCAN_JOB_NAME = "scan_kitchen_job"
 
 
 class PlanJobQueue(Protocol):
     async def enqueue(self, plan_id: uuid.UUID) -> None: ...
+
+    async def enqueue_scan(self, scan_id: uuid.UUID) -> None: ...
 
 
 def nutrition_source(settings: Settings) -> NutritionSource:
@@ -40,6 +47,22 @@ def build_generator(settings: Settings, nutrition: NutritionSource) -> PlanGener
         nutrition,
         settings,
         refresh_prices=lambda session: refresh_if_stale(session, settings.bls_api_key),
+        kroger=kroger_client(settings),
+    )
+
+
+def build_kitchen_reader(settings: Settings) -> ClaudeKitchenReader:
+    """A reader with its own Claude client, so token counts are per scan."""
+    return ClaudeKitchenReader(settings.anthropic_api_key, settings.anthropic_model)
+
+
+async def scan_job(settings: Settings, scan_id: uuid.UUID) -> None:
+    await run_scan_job(
+        SessionLocal,
+        scan_id,
+        lambda: build_kitchen_reader(settings),
+        lambda: SupabasePhotoStorage(settings),
+        settings,
     )
 
 
@@ -54,6 +77,11 @@ class ArqPlanJobQueue:
         # One job per plan, even if a request is retried.
         await self._pool.enqueue_job(JOB_NAME, str(plan_id), _job_id=f"plan:{plan_id}")
 
+    async def enqueue_scan(self, scan_id: uuid.UUID) -> None:
+        if self._pool is None:
+            self._pool = await create_pool(self._settings)
+        await self._pool.enqueue_job(SCAN_JOB_NAME, str(scan_id), _job_id=f"scan:{scan_id}")
+
 
 class InProcessPlanJobQueue:
     def __init__(self, settings: Settings) -> None:
@@ -67,6 +95,12 @@ class InProcessPlanJobQueue:
                 SessionLocal, plan_id, lambda: build_generator(self._settings, self._nutrition)
             )
         )
+        self._keep(task)
+
+    async def enqueue_scan(self, scan_id: uuid.UUID) -> None:
+        self._keep(asyncio.create_task(scan_job(self._settings, scan_id)))
+
+    def _keep(self, task: asyncio.Task) -> None:
         # Keep a reference so the task isn't garbage collected mid-run.
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)

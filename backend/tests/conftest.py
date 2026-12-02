@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-from app.api.deps import get_plan_queue, get_token_verifier
+from app.api.deps import get_photo_storage, get_plan_queue, get_token_verifier
 from app.config import Settings, get_settings
 from app.db import Base, get_session
 from app.main import app
@@ -52,13 +52,40 @@ def make_token(
 
 
 class FakePlanQueue:
-    """Records queued plan ids; tests run the jobs with `run_plan_jobs`."""
+    """Records queued plan and scan ids; tests run the jobs with `run_plan_jobs` and
+    `run_scan_jobs`."""
 
     def __init__(self) -> None:
         self.plan_ids: list[uuid.UUID] = []
+        self.scan_ids: list[uuid.UUID] = []
 
     async def enqueue(self, plan_id: uuid.UUID) -> None:
         self.plan_ids.append(plan_id)
+
+    async def enqueue_scan(self, scan_id: uuid.UUID) -> None:
+        self.scan_ids.append(scan_id)
+
+
+class FakePhotoStorage:
+    """Keeps uploaded photos in memory."""
+
+    def __init__(self) -> None:
+        self.files: dict[str, bytes] = {}
+        self.fail_uploads = False
+
+    async def upload(self, path: str, data: bytes, content_type: str) -> None:
+        from app.services.photo_storage import StorageError
+
+        if self.fail_uploads:
+            raise StorageError("down")
+        self.files[path] = data
+
+    async def download(self, path: str) -> bytes:
+        return self.files[path]
+
+    async def delete(self, paths) -> None:
+        for path in paths:
+            self.files.pop(path, None)
 
 
 @pytest.fixture
@@ -91,10 +118,13 @@ def client(settings: Settings, verifier: SupabaseTokenVerifier) -> Iterator[Test
     app.dependency_overrides[get_token_verifier] = lambda: verifier
     queue = FakePlanQueue()
     app.dependency_overrides[get_plan_queue] = lambda: queue
+    storage = FakePhotoStorage()
+    app.dependency_overrides[get_photo_storage] = lambda: storage
     with TestClient(app) as c:
         c.portal.call(create_tables)
         c.sessionmaker = sessionmaker  # lets tests look at the database directly
         c.plan_queue = queue
+        c.photo_storage = storage
         yield c
         c.portal.call(engine.dispose)
     app.dependency_overrides.clear()
