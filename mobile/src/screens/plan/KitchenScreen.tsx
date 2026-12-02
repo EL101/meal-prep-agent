@@ -77,7 +77,7 @@ export default function KitchenScreen() {
       const scan = await createScan(photos.map((p) => ({ uri: p.uri, kind: p.kind })));
       // The user left A1 while it uploaded (Back): don't pull them back into the flow.
       if (!mounted.current) return;
-      dispatch({ type: 'scanStarted', scanId: scan.id, photosKey: key, replaces });
+      dispatch({ type: 'scanStarted', scanId: scan.id, photosKey: key, replaces, keepAll: false });
       router.push('/plan/items');
     } catch (e) {
       if (!mounted.current) return;
@@ -99,12 +99,8 @@ export default function KitchenScreen() {
   if (!scanning) {
     footer = <FlowButton label="Next" onPress={next} />;
   } else if (kept) {
-    footer = (
-      <>
-        <FlowButton label="Next" onPress={next} />
-        <FlowButton label="Upload new photos instead" variant="text" onPress={openLibrary} />
-      </>
-    );
+    // More photos are added on A2, on top of these items.
+    footer = <FlowButton label="Next" onPress={next} />;
   } else if (photos.length === 0) {
     footer = (
       <>
@@ -199,7 +195,7 @@ export default function KitchenScreen() {
           <Text style={styles.keptBody} numberOfLines={2}>
             {(kitchen.items ?? []).filter(isConfirmed).map((i) => i.name).join(', ')}
           </Text>
-          <Text style={styles.keptHint}>Next lets you check them. New photos replace them.</Text>
+          <Text style={styles.keptHint}>Next lets you check them and add photos.</Text>
         </View>
       ) : null}
       {scanning && !kept ? (
