@@ -57,7 +57,13 @@ from app.services.pricing import (
     scaled,
     store_factor,
 )
-from app.services.receipt_memory import as_price, as_prices, remembered_prices
+from app.services.receipt_memory import (
+    as_price,
+    as_prices,
+    confirmed_scan_items,
+    remembered_prices,
+    save_confirmed_prices,
+)
 from app.services.recipe_ai import (
     CookSessionBrief,
     DraftIngredient,
@@ -846,7 +852,10 @@ async def plan_receipt_prices(
     rows = await remembered_prices(session, user_id, request.store.name, request.scan_ids)
     scans = await InventoryScanRepository(session).many_for_user(request.scan_ids, user_id)
     scans.sort(key=lambda s: s.created_at)
-    current = receipt_prices(item for scan in scans for item in scan.items or [])
+    # Lines whose size the user confirmed on A2 take that size, and are remembered from now on.
+    items = confirmed_scan_items(scans, request.inventory)
+    await save_confirmed_prices(session, user_id, items, request.store.name)
+    current = receipt_prices(item for _, item in items)
     # The factor's samples stay in purchase order, so the latest price of each BLS item counts.
     return {**as_prices(rows), **current}, [as_price(row) for row in rows]
 

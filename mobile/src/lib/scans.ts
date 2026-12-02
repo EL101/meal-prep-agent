@@ -8,7 +8,9 @@ export type PhotoKind = 'receipt' | 'fridge';
 
 export type ScanStatus = 'pending' | 'ready' | 'failed';
 
-export type Doubt = 'presence' | 'identity' | 'amount';
+/** 'size': a receipt line whose package size is a guess (its barcode gave none), asked as
+ * "Rice, about 5 lb?". */
+export type Doubt = 'presence' | 'identity' | 'amount' | 'size';
 
 /** One thing Claude found. `sure: false` items go in A2's "Not sure about these". */
 export type ScanItem = {
@@ -16,7 +18,8 @@ export type ScanItem = {
   quantity: number | null;
   unit: string | null;
   sure: boolean;
-  /** For an unsure item, what A2 asks: have it, which of `alternatives` it is, or how much. */
+  /** For an unsure item, what A2 asks: have it, which of `alternatives` it is, how much, or the
+   * package size. */
   doubt?: Doubt | null;
   alternatives?: string[] | null;
   note: string;

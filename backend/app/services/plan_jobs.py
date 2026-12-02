@@ -7,6 +7,7 @@ it, the API runs each job in its own process: fine for local dev, but a restart 
 import asyncio
 import logging
 import uuid
+from functools import lru_cache
 from typing import Protocol
 
 from arq import ArqRedis, create_pool
@@ -23,6 +24,7 @@ from app.services.nutrition import (
     UsdaNutrition,
 )
 from app.services.nutrition_ai import ClaudeNutritionMatcher
+from app.services.package_sizes import BarcodePackageSizes
 from app.services.photo_storage import SupabasePhotoStorage
 from app.services.plan_generation import PlanGenerator, run_plan_job
 from app.services.price_refresh import refresh_if_stale
@@ -91,6 +93,12 @@ def build_kitchen_reader(settings: Settings) -> ClaudeKitchenReader:
     return ClaudeKitchenReader(settings.anthropic_api_key, settings.anthropic_model)
 
 
+@lru_cache
+def package_sizes(usda_api_key: str) -> BarcodePackageSizes:
+    """One per process, so its cache of looked-up barcodes outlives a scan."""
+    return BarcodePackageSizes(usda_api_key)
+
+
 async def scan_job(settings: Settings, scan_id: uuid.UUID) -> None:
     await run_scan_job(
         SessionLocal,
@@ -98,6 +106,7 @@ async def scan_job(settings: Settings, scan_id: uuid.UUID) -> None:
         lambda: build_kitchen_reader(settings),
         lambda: SupabasePhotoStorage(settings),
         settings,
+        package_sizes(settings.usda_api_key),
     )
 
 

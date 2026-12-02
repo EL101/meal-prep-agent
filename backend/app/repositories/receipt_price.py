@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 
 from sqlalchemy import delete, select, update
@@ -47,6 +47,20 @@ class ReceiptPriceRepository(BaseRepository[SavedReceiptPrice]):
             )
             .values(store_key=store_key)
         )
+
+    async def name_keys_for_scans(
+        self, user_id: uuid.UUID, scan_ids: Iterable[uuid.UUID]
+    ) -> set[tuple[uuid.UUID, str]]:
+        """(scan_id, name_key) of the rows already saved from these scans."""
+        ids = list(scan_ids)
+        if not ids:
+            return set()
+        result = await self.session.execute(
+            select(SavedReceiptPrice.scan_id, SavedReceiptPrice.name_key).where(
+                SavedReceiptPrice.user_id == user_id, SavedReceiptPrice.scan_id.in_(ids)
+            )
+        )
+        return {(scan_id, name) for scan_id, name in result.all()}
 
     async def delete_bought_before(self, cutoff: datetime) -> int:
         result = await self.session.execute(
