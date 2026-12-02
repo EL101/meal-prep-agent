@@ -197,6 +197,29 @@ class MealLockUpdate(BaseModel):
     locked: bool
 
 
+class PastRecipeRead(BaseModel):
+    """A recipe offered as a swap for a meal: another dish of this plan, or one from an
+    earlier plan."""
+
+    id: uuid.UUID
+    name: str
+    kcal_per_serving: int
+    protein_g_per_serving: int
+    active_minutes: int
+    # The week of the plan it was last in.
+    week_start: date
+    # One of this plan's own dishes, listed first.
+    in_this_plan: bool
+    # Why it can't replace this meal (never-include, equipment, freezing, cook time), or []
+    # when it can. Going over budget doesn't block a swap.
+    problems: list[str]
+
+
+class MealSwapRequest(BaseModel):
+    # A recipe id from `GET /plans/{id}/meals/{meal_id}/past-recipes`.
+    recipe_id: uuid.UUID
+
+
 class QuotaRead(BaseModel):
     used: int
     # None means no limit.

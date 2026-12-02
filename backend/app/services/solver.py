@@ -62,6 +62,8 @@ class SolverInput:
     budget_cap_cents: int
     # Slot index -> recipe index, for locked meals that must keep their dish.
     pinned: dict[int, int] = field(default_factory=dict)
+    # Slot index -> servings, for pinned meals whose portion must stay as it is (quarter steps).
+    fixed_portions: dict[int, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -130,6 +132,9 @@ def solve(data: SolverInput) -> SolverResult | None:
             if (s, pin) not in choose:
                 return None
             model.add(choose[s, pin] == 1)
+            fixed = data.fixed_portions.get(s)
+            if fixed is not None:
+                model.add(portion[s, pin] == round(fixed * QUARTER))
 
     # Every dish cooked is eaten at least once.
     servings_q: dict[int, cp_model.LinearExpr] = {}

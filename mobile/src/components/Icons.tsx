@@ -153,3 +153,10 @@ export const RefreshIcon = (p: IconProps) => (
     <Path d="M5 16a7.5 7.5 0 0013.2 1.5M19 20v-3h-3" />
   </Icon>
 );
+
+/** Two opposite arrows: swap a meal (A5). */
+export const SwapIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <Path d="M7 7h11l-3-3M17 17H6l3 3" />
+  </Icon>
+);

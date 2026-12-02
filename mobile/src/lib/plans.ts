@@ -145,8 +145,11 @@ export type Quota = {
 
 export const getQuota = (tz: string) => apiFetch<Quota>(`/plans/quota?tz=${encodeURIComponent(tz)}`);
 
+const mealPath = (planId: string, mealId: string) =>
+  `/plans/${encodeURIComponent(planId)}/meals/${encodeURIComponent(mealId)}`;
+
 export const setMealLocked = (planId: string, mealId: string, locked: boolean) =>
-  apiFetch<PlannedMeal>(`/plans/${encodeURIComponent(planId)}/meals/${encodeURIComponent(mealId)}`, {
+  apiFetch<PlannedMeal>(mealPath(planId, mealId), {
     method: 'PATCH',
     body: JSON.stringify({ locked }),
   });
@@ -159,6 +162,36 @@ export const replanPlan = (planId: string, tz: string, answers?: PlanAnswers) =>
   apiFetch<Plan>(`/plans/${encodeURIComponent(planId)}/replan`, {
     method: 'POST',
     body: JSON.stringify(answers ? { tz, answers } : { tz }),
+  });
+
+/** A recipe offered as a swap for a meal: another dish of this plan, or one from an earlier plan. */
+export type PastRecipe = {
+  id: string;
+  name: string;
+  kcal_per_serving: number;
+  protein_g_per_serving: number;
+  active_minutes: number;
+  /** The week of the plan it was last in. */
+  week_start: string;
+  /** One of this plan's own dishes (listed first). */
+  in_this_plan: boolean;
+  /** Why it can't replace this meal, or [] when it can. Going over budget doesn't block a swap. */
+  problems: string[];
+};
+
+export const getPastRecipes = (planId: string, mealId: string, signal?: AbortSignal) =>
+  apiFetch<PastRecipe[]>(`${mealPath(planId, mealId)}/past-recipes`, { signal });
+
+/**
+ * Swaps the meal's dish for a past recipe in every unlocked meal of its batch, and re-prices
+ * the week, over budget if need be (the plan's notes then say by how much). Returns the updated
+ * plan. A 422 (ApiError) says why the recipe doesn't fit, with every reason in
+ * `body.detail.reasons`; the plan is then unchanged. Doesn't use the weekly quota.
+ */
+export const swapMeal = (planId: string, mealId: string, recipeId: string) =>
+  apiFetch<Plan>(`${mealPath(planId, mealId)}/swap`, {
+    method: 'POST',
+    body: JSON.stringify({ recipe_id: recipeId }),
   });
 
 /** The device's IANA time zone, or UTC if the runtime can't say. */

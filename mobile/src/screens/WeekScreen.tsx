@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { LockIcon, RefreshIcon, SnowflakeIcon, UnlockIcon } from '../components/Icons';
+import { LockIcon, RefreshIcon, SnowflakeIcon, SwapIcon, UnlockIcon } from '../components/Icons';
 import { type Plan, type PlannedMeal, type Quota, type Recipe } from '../lib/plans';
 import { formatNumber } from '../plan/draft';
 import { useCurrentPlan } from '../plan/useCurrentPlan';
@@ -44,7 +44,7 @@ export default function WeekScreen({ plan }: { plan: Plan }) {
       </View>
 
       <View style={[styles.card, styles.stats]}>
-        <Stat value={plan.est_total_cents !== null ? dollars(plan.est_total_cents) : '–'} label={`of ${dollars(plan.budget_cents)} budget`} />
+        <BudgetStat plan={plan} />
         <View style={styles.statDivider} />
         <Stat value={plan.avg_kcal !== null ? formatNumber(plan.avg_kcal) : '–'} label="kcal a day" />
         <View style={styles.statDivider} />
@@ -84,9 +84,25 @@ export default function WeekScreen({ plan }: { plan: Plan }) {
 
       <View style={styles.hint}>
         <LockIcon size={14} color={colors.link} />
-        <Text style={styles.hintText}>Locked meals stay put when the plan changes.</Text>
+        <Text style={styles.hintText}>Locked meals stay put when you swap another meal or re-plan.</Text>
       </View>
     </ScrollView>
+  );
+}
+
+/** The grocery total against the budget. A swap can take a plan over budget; it then says by how much. */
+function BudgetStat({ plan }: { plan: Plan }) {
+  const total = plan.est_total_cents;
+  if (total === null) return <Stat value="–" label={`of ${dollars(plan.budget_cents)} budget`} />;
+  const over = total - plan.budget_cents;
+  if (over <= 0) return <Stat value={dollars(total)} label={`of ${dollars(plan.budget_cents)} budget`} />;
+  return (
+    <View style={styles.stat}>
+      <Text style={[styles.statValue, styles.over]}>{dollars(total)}</Text>
+      <Text style={[styles.statLabel, styles.overLabel]}>
+        {dollars(over)} over {dollars(plan.budget_cents)} budget
+      </Text>
+    </View>
   );
 }
 
@@ -133,6 +149,17 @@ function MealRow({
             <Text style={styles.freezeText}>From the freezer</Text>
           </View>
         ) : null}
+      </Pressable>
+      <Pressable
+        onPress={() => router.push({ pathname: '/swap/[mealId]', params: { mealId: meal.id } })}
+        disabled={meal.locked}
+        style={({ pressed }) => [styles.lockButton, pressed && styles.pressed, meal.locked && styles.swapOff]}
+        accessibilityRole="button"
+        accessibilityLabel={`Swap ${name}, ${weekdayName(parseDay(meal.date))} meal ${meal.meal_number}`}
+        accessibilityHint={meal.locked ? 'Unlock this meal to swap it' : 'Pick another dish from this week or a past recipe'}
+        accessibilityState={{ disabled: meal.locked }}
+      >
+        <SwapIcon size={20} color={colors.inkMuted} />
       </Pressable>
       <Pressable
         onPress={onToggleLock}
@@ -250,6 +277,8 @@ const styles = StyleSheet.create({
   stat: { flex: 1 },
   statValue: { fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: colors.ink },
   statLabel: { fontFamily: fonts.regular, fontSize: 12, lineHeight: 16, color: colors.inkMuted },
+  over: { color: colors.link },
+  overLabel: { fontFamily: fonts.semiBold, color: colors.link },
   statDivider: { width: 1, alignSelf: 'stretch', backgroundColor: colors.cardBorder },
   note: { marginTop: 12, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: colors.inkMuted },
   error: { marginTop: 12, fontFamily: fonts.semiBold, fontSize: 14, lineHeight: 20, color: colors.link },
@@ -287,6 +316,7 @@ const styles = StyleSheet.create({
   },
   freezeText: { fontFamily: fonts.semiBold, fontSize: 12, color: colors.orangeTintText },
   lockButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  swapOff: { opacity: 0.35 },
   hint: { marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
   hintText: { flex: 1, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: colors.inkMuted },
 });

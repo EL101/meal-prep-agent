@@ -2,7 +2,15 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 
 import { ApiError } from '../lib/api';
 import { config } from '../lib/config';
-import { deviceTimeZone, getCurrentPlan, getQuota, setMealLocked, type Plan, type Quota } from '../lib/plans';
+import {
+  deviceTimeZone,
+  getCurrentPlan,
+  getQuota,
+  setMealLocked,
+  swapMeal as postSwap,
+  type Plan,
+  type Quota,
+} from '../lib/plans';
 
 export type CurrentPlanState =
   | { kind: 'loading' }
@@ -21,6 +29,11 @@ type CurrentPlan = {
   lockError: string | null;
   /** Resolves once every lock change in flight has been saved (or has failed and rolled back). */
   flushLocks: () => Promise<void>;
+  /**
+   * Swaps a meal's dish for a past recipe and shows the re-priced plan. Rejects with the
+   * ApiError when the swap is blocked or fails; the plan on screen is then unchanged.
+   */
+  swapMeal: (mealId: string, recipeId: string) => Promise<void>;
 };
 
 const CurrentPlanContext = createContext<CurrentPlan | null>(null);
@@ -131,9 +144,27 @@ export function CurrentPlanProvider({ userId, children }: { userId: string | nul
     await Promise.all([...saving.current.values()]);
   }, []);
 
+  const swapMeal = useCallback(
+    async (mealId: string, recipeId: string) => {
+      if (state.kind !== 'ready') return;
+      const planId = state.plan.id;
+      // The swap keeps the locks saved on the server, so let any lock just pressed land.
+      await flushLocks();
+      const plan = await postSwap(planId, mealId, recipeId);
+      // The swap made new meals, so older lock edits no longer point at anything.
+      edits.current.clear();
+      setLockError(null);
+      setState((s) => (s.kind === 'ready' && s.plan.id === planId ? { kind: 'ready', plan } : s));
+      // Supersedes any load in flight, which may have read the plan before the swap, and
+      // reads the quota again, which that load's answer would have set.
+      void reload();
+    },
+    [state, flushLocks, reload],
+  );
+
   const value = useMemo(
-    () => ({ state, quota, reload: refresh, toggleLock, lockError, flushLocks }),
-    [state, quota, refresh, toggleLock, lockError, flushLocks],
+    () => ({ state, quota, reload: refresh, toggleLock, lockError, flushLocks, swapMeal }),
+    [state, quota, refresh, toggleLock, lockError, flushLocks, swapMeal],
   );
   return <CurrentPlanContext.Provider value={value}>{children}</CurrentPlanContext.Provider>;
 }

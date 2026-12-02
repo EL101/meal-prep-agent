@@ -251,7 +251,7 @@ def test_a_slow_receipt_price_read_fails_the_plan_by_its_deadline(client, user_t
         await anyio.sleep(5)
         return {}, []
 
-    monkeypatch.setattr(plan_generation, "_receipt_prices", slow_receipts)
+    monkeypatch.setattr(plan_generation, "plan_receipt_prices", slow_receipts)
     resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
     client.portal.call(
         run_plan_job,

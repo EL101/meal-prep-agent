@@ -3,9 +3,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from app.api.deps import CurrentUserDep, PlanQueueDep, SessionDep, SettingsDep
+from app.api.deps import CurrentUserDep, PlanPricerDep, PlanQueueDep, SessionDep, SettingsDep
 from app.schemas.plan import (
     MealLockUpdate,
+    MealSwapRequest,
+    PastRecipeRead,
     PlanDefaults,
     PlannedMealRead,
     PlanRead,
@@ -15,6 +17,7 @@ from app.schemas.plan import (
     TimeZone,
 )
 from app.services import plan as plan_service
+from app.services import plan_swap
 
 router = APIRouter(prefix="/plans", tags=["plans"])
 
@@ -108,6 +111,69 @@ async def update_meal(
     except plan_service.PlanNotFoundError:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Meal not found") from None
     return PlannedMealRead.model_validate(meal)
+
+
+_MEAL_NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "Meal not found")
+
+
+@router.get("/{plan_id}/meals/{meal_id}/past-recipes", response_model=list[PastRecipeRead])
+async def read_past_recipes(
+    plan_id: uuid.UUID, meal_id: uuid.UUID, user: CurrentUserDep, session: SessionDep
+) -> list[PastRecipeRead]:
+    """Recipes that could replace this meal's dish: this plan's other dishes first, then the
+    user's earlier plans' recipes (re-planned ones included), newest first.
+
+    Each says why it can't, if it can't. Going over budget doesn't block a swap.
+    """
+    try:
+        found = await plan_swap.past_recipes(session, user, plan_id, meal_id)
+    except plan_swap.SwapNotFoundError:
+        raise _MEAL_NOT_FOUND from None
+    except plan_swap.SwapNotAllowedError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
+    return [
+        PastRecipeRead(
+            id=p.recipe.id,
+            name=p.recipe.name,
+            kcal_per_serving=p.recipe.kcal_per_serving,
+            protein_g_per_serving=p.recipe.protein_g_per_serving,
+            active_minutes=p.recipe.active_minutes,
+            week_start=p.week_start,
+            in_this_plan=p.in_this_plan,
+            problems=p.problems,
+        )
+        for p in found
+    ]
+
+
+@router.post("/{plan_id}/meals/{meal_id}/swap", response_model=PlanRead)
+async def swap_meal(
+    plan_id: uuid.UUID,
+    meal_id: uuid.UUID,
+    body: MealSwapRequest,
+    user: CurrentUserDep,
+    session: SessionDep,
+    pricer: PlanPricerDep,
+) -> PlanRead:
+    """Swap the meal's dish for another recipe, in every unlocked meal of its cook day's batch,
+    and re-price the week under the same budget cap when it fits. Over budget, the swap still
+    goes through and the plan's notes say by how much. Free: no Claude call, no quota.
+
+    422 with the reasons when the recipe doesn't fit (never-include, equipment, freezing,
+    cook time); 409 when the week changed meanwhile. The plan is then left as it was.
+    """
+    try:
+        plan = await plan_swap.swap_meal(session, user, pricer, plan_id, meal_id, body.recipe_id)
+    except plan_swap.SwapNotFoundError:
+        raise _MEAL_NOT_FOUND from None
+    except plan_swap.SwapNotAllowedError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
+    except plan_swap.SwapBlockedError as e:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            {"message": e.reasons[0], "reasons": e.reasons},
+        ) from None
+    return PlanRead.model_validate(plan)
 
 
 @router.post("/{plan_id}/replan", response_model=PlanRead, status_code=status.HTTP_202_ACCEPTED)
