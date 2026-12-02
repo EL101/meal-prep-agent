@@ -757,12 +757,12 @@ async def generate_plan(
     locked: list[LockedMeal] = []
     unkeepable = 0
     try:
-        # Inside the try, so a failed read marks the plan failed instead of leaving it pending.
-        locked, unkeepable = await _locked_meals(repo, plan)
-        receipts, store_samples = await _receipt_prices(session, user_id, request)
-        # Covers the price reads too. The worker's job timeout is this plus a margin, so a
-        # slow plan is marked failed below instead of being cancelled and left pending.
+        # Covers every read too. The worker's job timeout is this plus a margin, so a slow
+        # plan is marked failed below instead of being cancelled and left pending; and inside
+        # the try, a failed read marks the plan failed too.
         async with asyncio.timeout(generator.settings.plan_deadline_seconds):
+            locked, unkeepable = await _locked_meals(repo, plan)
+            receipts, store_samples = await _receipt_prices(session, user_id, request)
             latest_prices = await _latest_prices(session, generator, plan_id)
             best, notes = await generator.generate(
                 request,

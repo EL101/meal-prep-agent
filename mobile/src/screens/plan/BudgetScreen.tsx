@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { StepButton } from '../../components/Controls';
+import DraftLoadFailed from '../../components/DraftLoadFailed';
 import FlowScreen, { FlowButton, FlowLoading } from '../../components/FlowScreen';
 import { StoreIcon } from '../../components/Icons';
 import KrogerStorePicker from '../../components/KrogerStorePicker';
@@ -18,6 +19,7 @@ export default function BudgetScreen() {
   const [showErrors, setShowErrors] = useState(false);
 
   if (draft.status === 'loading') return <FlowLoading />;
+  if (draft.status === 'failed') return <DraftLoadFailed step={3} />;
 
   const errors = budgetErrors(draft);
   const share = proteinShare(draft);

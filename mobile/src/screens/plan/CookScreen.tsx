@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AddChip, Chip, RemovableChip, Stepper } from '../../components/Controls';
+import DraftLoadFailed from '../../components/DraftLoadFailed';
 import FlowScreen, { FlowButton, FlowLoading } from '../../components/FlowScreen';
 import { ApiError } from '../../lib/api';
 import { config } from '../../lib/config';
@@ -46,6 +47,7 @@ export default function CookScreen() {
   usePreventRemove(busy, () => {});
 
   if (draft.status === 'loading') return <FlowLoading />;
+  if (draft.status === 'failed') return <DraftLoadFailed step={4} />;
 
   const errors = cookErrors(draft);
   const { min: minMinutes, max: maxMinutes, step: minuteStep } = LIMITS.sessionMinutes;

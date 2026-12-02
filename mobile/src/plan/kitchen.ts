@@ -48,7 +48,9 @@ export type KitchenAction =
   | { type: 'kitchenMode'; mode: KitchenMode }
   | { type: 'addPhotos'; photos: KitchenPhoto[] }
   | { type: 'removePhoto'; id: string }
-  | { type: 'scanStarted'; scanId: string; photosKey: string }
+  // `replaces`: the scan id when the upload began. A completion is ignored if another scan
+  // started since, or the photos changed, so a slow upload never replaces a newer scan.
+  | { type: 'scanStarted'; scanId: string; photosKey: string; replaces: string | null }
   | { type: 'scanRead'; scanId: string; items: ScanItem[] }
   // `changes`: the option picked for an identity question, or the amount for an amount one.
   | { type: 'answerItem'; id: string; answer: ItemAnswer; changes?: Partial<Pick<KitchenItem, 'name' | 'quantity'>> }
@@ -78,6 +80,7 @@ export function kitchenReducer(state: KitchenState, action: KitchenAction): Kitc
     case 'removePhoto':
       return { ...state, photos: state.photos.filter((p) => p.id !== action.id) };
     case 'scanStarted':
+      if ((state.scan?.id ?? null) !== action.replaces || photosKey(state.photos) !== action.photosKey) return state;
       return { ...state, scan: { id: action.scanId, photosKey: action.photosKey }, items: null };
     case 'scanRead':
       // Only the first read of the current scan, so edits survive polling and going back.

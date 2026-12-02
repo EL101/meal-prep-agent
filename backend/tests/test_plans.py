@@ -242,6 +242,27 @@ def test_a_price_refresh_past_the_deadline_fails_the_plan(client, user_token):
     assert plan["status"] == "failed" and "took too long" in plan["error"]
 
 
+def test_a_slow_receipt_price_read_fails_the_plan_by_its_deadline(client, user_token, monkeypatch):
+    import anyio
+
+    from app.services import plan_generation
+
+    async def slow_receipts(session, user_id, request):
+        await anyio.sleep(5)
+        return {}, []
+
+    monkeypatch.setattr(plan_generation, "_receipt_prices", slow_receipts)
+    resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
+    client.portal.call(
+        run_plan_job,
+        client.sessionmaker,
+        client.plan_queue.plan_ids.pop(),
+        lambda: PlanGenerator(FakeDrafter(), FakeNutrition(), Settings(plan_deadline_seconds=1)),
+    )
+    plan = client.get(f"/plans/{resp.json()['id']}", headers=auth(user_token)).json()
+    assert plan["status"] == "failed" and "took too long" in plan["error"]
+
+
 def test_missing_anthropic_key_fails_the_plan(client, user_token):
     resp = client.post("/plans", json=plan_body(), headers=auth(user_token))
     plan_id = client.plan_queue.plan_ids.pop()

@@ -621,10 +621,7 @@ def test_unsure_items_get_one_of_three_questions():
         ("salsa/marinara", ["salsa", "marinara"]),
         ("salsa, pesto, or marinara", ["salsa", "pesto", "marinara"]),
         ("salsa, pesto, marinara or ketchup", ["salsa", "pesto", "marinara"]),
-        (
-            "chicken thighs, bone-in or boneless",
-            ["chicken thighs, bone-in", "chicken thighs, boneless"],
-        ),
+        ("salsa / marinara / pesto", ["salsa", "marinara", "pesto"]),
     ],
 )
 def test_a_choice_in_the_name_becomes_options(name, expected):
@@ -632,9 +629,20 @@ def test_a_choice_in_the_name_becomes_options(name, expected):
     assert questions(item(name)) == [(expected[0], False, "identity", expected)]
 
 
-@pytest.mark.parametrize("name", ["milk, 2%", "1/2 gallon milk", "chicken w/ rice", "oregano"])
+@pytest.mark.parametrize(
+    "name",
+    ["milk, 2%", "1/2 gallon milk", "chicken w/ rice", "oregano", "tomato/basil sauce"],
+)
 def test_ordinary_names_are_not_split(name):
     assert questions(item(name)) == [(name, True, None, None)]
+
+
+@pytest.mark.parametrize(
+    "name", ["salsa, pesto or marinara", "milk, 2% or whole", "chicken thighs, bone-in or boneless"]
+)
+def test_a_choice_that_could_be_read_two_ways_is_asked_as_written(name):
+    # A list or one food's qualifier: rather than guess the options, ask Have it / Don't.
+    assert questions(item(name + "?")) == [(name, False, "presence", None)]
 
 
 def test_identity_options_are_tidied():

@@ -103,7 +103,8 @@ the user will confirm those. Receipt lines you can read clearly are sure.
 - For each unsure item, set doubt to the one question the user should answer. 'identity' when \
 it could be one of a few foods: name is the most likely one and alternatives lists 2 or 3 \
 options, that one first. 'amount' when the food is clearly there but the quantity is a guess. \
-'presence' otherwise. Never put "or", "/" or "?" in name; use alternatives instead.
+'presence' otherwise. Never write a choice or a question into name ("salsa or marinara", \
+"salsa/marinara", "salsa?"); use alternatives instead.
 - quantity and unit: what's there now. For a fridge, estimate ("about half a block"). For a \
 receipt, what was bought.
 - Prices only come from receipts: price_cents is the line total in cents, package_count how \

@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import FlowScreen, { FlowButton } from '../../components/FlowScreen';
@@ -37,6 +37,14 @@ export default function KitchenScreen() {
   const openCamera = () => add(() => takePhoto(photoKind));
   const openLibrary = () => add(() => choosePhotos(photoKind, room));
 
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   const setMode = (next: KitchenMode) => {
     // Switching to skip mid-upload would open A2 for photos the user just dropped.
     if (busy) return;
@@ -64,11 +72,15 @@ export default function KitchenScreen() {
     }
     setBusy(true);
     setError(null);
+    const replaces = kitchen.scan?.id ?? null;
     try {
       const scan = await createScan(photos.map((p) => ({ uri: p.uri, kind: p.kind })));
-      dispatch({ type: 'scanStarted', scanId: scan.id, photosKey: key });
+      // The user left A1 while it uploaded (Back): don't pull them back into the flow.
+      if (!mounted.current) return;
+      dispatch({ type: 'scanStarted', scanId: scan.id, photosKey: key, replaces });
       router.push('/plan/items');
     } catch (e) {
+      if (!mounted.current) return;
       if (!(e instanceof ApiError)) console.warn('photo upload failed', e);
       setError(
         e instanceof ApiError && e.status !== 401
@@ -78,7 +90,7 @@ export default function KitchenScreen() {
             : 'Couldn’t upload your photos. Check your connection and try again.',
       );
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   };
 

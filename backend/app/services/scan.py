@@ -112,31 +112,36 @@ async def get_scan(session: AsyncSession, user: User, scan_id: uuid.UUID) -> Inv
 
 
 MAX_ALTERNATIVES = 3
-# Splits a name Claude wrote as a choice: "salsa or marinara", "salsa / marinara". A slash
-# only splits words, so "1/2" and "w/" stay put.
-_OR = re.compile(r"\s+or\s+|(?<=[^\W\d]{3})\s*/\s*(?=[^\W\d]{3})", re.IGNORECASE)
+# A name Claude wrote as a choice: "salsa or marinara", or single words joined by slashes,
+# "salsa/marinara". "tomato/basil sauce", "1/2 gallon milk" and "w/" are names, not choices.
+_OR = re.compile(r"\s+or\s+", re.IGNORECASE)
+_SLASHED = re.compile(r"[^\W\d]{3,}(?:\s*/\s*[^\W\d]{3,})+")
 
 
 def _plain(name: str) -> str:
     return " ".join(name.split()).strip(" ?.,()[]")[:100]
 
 
-def _split_name(name: str) -> list[str]:
-    """A name Claude wrote as a choice ("salsa or marinara?"), as its options; else [].
+def _choice(name: str) -> list[str] | None:
+    """A name Claude wrote as a choice, as its options. None when it isn't a choice, and []
+    when it is one that can't be split safely.
 
-    "salsa, pesto, or marinara" and "salsa, pesto, marinara or ketchup" are lists, but one
-    comma before the choice qualifies a food: "chicken thighs, bone-in or boneless".
+    "salsa, pesto, or marinara" is a list. One comma without the Oxford comma could be a list
+    ("salsa, pesto or marinara") or one food's qualifier ("milk, 2% or whole"), so that one
+    isn't split.
     """
-    text = name.replace("(", " ").replace(")", " ").replace("?", " ")
-    parts = _OR.split(text)
-    if len(parts) < 2:
-        return []
-    first = parts[0]
-    if first.rstrip().endswith(",") or first.count(",") >= 2:
-        parts = [*first.split(","), *parts[1:]]
-    elif "," in first:
-        food, qualifier = first.rsplit(",", 1)
-        parts = [f"{food}, {_plain(p)}" for p in [qualifier, *parts[1:]]]
+    text = " ".join(name.replace("(", " ").replace(")", " ").replace("?", " ").split())
+    if _SLASHED.fullmatch(text):
+        parts = text.split("/")
+    else:
+        parts = _OR.split(text)
+        if len(parts) < 2:
+            return None
+        first = parts[0]
+        if first.endswith(",") or first.count(",") >= 2:
+            parts = [*first.split(","), *parts[1:]]
+        elif "," in first:
+            return []
     options = list(dict.fromkeys(p for p in map(_plain, parts) if p))
     return options if len(options) >= 2 else []
 
@@ -147,10 +152,13 @@ def _question(item, name: str) -> tuple[str, Doubt | None, list[str] | None]:
     Claude can still write a choice into the name or leave doubt out; this turns whatever it
     returns into one of the three questions A2 knows how to ask.
     """
-    split = _split_name(name)
-    if split:
-        return split[0], Doubt.IDENTITY, split[:MAX_ALTERNATIVES]
+    options = _choice(name)
+    if options:
+        return options[0], Doubt.IDENTITY, options[:MAX_ALTERNATIVES]
     name = _plain(name)
+    if options is not None:
+        # A choice that can't be split safely: ask about it as written.
+        return name, Doubt.PRESENCE, None
     if item.sure:
         return name, None, None
     if item.doubt in (Doubt.PRESENCE, Doubt.AMOUNT):

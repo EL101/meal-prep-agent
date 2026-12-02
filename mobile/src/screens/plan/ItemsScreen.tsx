@@ -46,7 +46,11 @@ export default function ItemsScreen() {
   const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
-    if (!scanId || items) return;
+    if (items) {
+      setState({ kind: 'ready' });
+      return;
+    }
+    if (!scanId) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let controller: AbortController | undefined;
@@ -99,10 +103,13 @@ export default function ItemsScreen() {
       return;
     }
     setState({ kind: 'reading' });
+    const photos = kitchen.photos;
+    const replaces = scanId;
     try {
-      const photos = kitchen.photos;
       const scan = await createScan(photos.map((p) => ({ uri: p.uri, kind: p.kind })));
-      dispatch({ type: 'scanStarted', scanId: scan.id, photosKey: photosKey(photos) });
+      // Ignored if a newer scan started meanwhile; either way, show whichever scan is current.
+      dispatch({ type: 'scanStarted', scanId: scan.id, photosKey: photosKey(photos), replaces });
+      setAttempt((n) => n + 1);
     } catch (e) {
       const message = e instanceof ApiError && e.status !== 401 ? e.message : 'Couldn’t upload your photos.';
       setState({ kind: 'failed', message, rescan: true });

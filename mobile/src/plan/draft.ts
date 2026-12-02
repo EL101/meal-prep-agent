@@ -47,8 +47,11 @@ export const LIMITS = {
 const FRIDGE_DAYS = 4;
 
 export type PlanDraft = {
-  /** 'loading' until GET /plans/defaults answers (or fails); the screens wait for it. */
-  status: 'loading' | 'ready';
+  /**
+   * 'loading' until GET /plans/defaults answers (or fails), or for a re-plan until its plan
+   * arrives; the screens wait for it. 'failed': the re-plan's plan couldn't load.
+   */
+  status: 'loading' | 'ready' | 'failed';
   // Number fields stay as typed text so a half-typed value survives going back.
   budget: string;
   storeName: string;
@@ -125,6 +128,10 @@ export type DraftAction =
   | { type: 'loaded'; inputs: PlanInputs | null }
   /** Re-plan: the plan being re-planned arrived. */
   | { type: 'loadedPlan'; plan: Pick<Plan, 'id' | 'inputs'> }
+  /** Re-plan: the plan being re-planned couldn't load. */
+  | { type: 'loadFailed' }
+  /** Loading again, after a failed load. */
+  | { type: 'reload' }
   | {
       type: 'set';
       patch: Partial<
@@ -153,9 +160,15 @@ export function draftReducer(draft: PlanDraft, action: DraftAction): PlanDraft {
     case 'loadedPlan': {
       if (draft.status !== 'loading') return draft;
       const next = draftFromPlan(action.plan);
-      // Photos added before the plan arrived replace its kept items.
-      return draft.kitchen.photos.length > 0 ? { ...next, kitchen: draft.kitchen } : next;
+      // A kitchen changed on A1 before the plan arrived (photos added, or Skip) is the
+      // user's answer; only an untouched one takes the plan's kept items.
+      const answered = draft.kitchen.mode === 'skip' || draft.kitchen.photos.length > 0;
+      return answered ? { ...next, kitchen: draft.kitchen } : next;
     }
+    case 'loadFailed':
+      return draft.status === 'loading' ? { ...draft, status: 'failed' } : draft;
+    case 'reload':
+      return draft.status === 'failed' ? { ...draft, status: 'loading' } : draft;
     case 'set':
       if (action.patch.storeName !== undefined && action.patch.storeName !== draft.storeName) {
         // A Kroger location id belongs to the store it was picked with.

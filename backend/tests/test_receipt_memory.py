@@ -41,11 +41,15 @@ def token(settings) -> str:
         ("Food 4 Less", "food 4 less", "Food 4 Less"),
         ("Giant Eagle", "giant eagle", "Giant Eagle"),
         ("JOE'S CORNER MARKET 22 MAIN ST", "joes corner", "Joe's Corner Market"),
+        ("Fresh 4-You #12", "fresh 4 you", "Fresh 4-You"),
+        ("FRESH 4 YOU 0123", "fresh 4 you", "Fresh 4 You"),
     ],
 )
 def test_store_key_matches_receipts_to_typed_stores(name, key, label):
     assert store_key(name) == key
     assert store_label(name) == label
+    # A suggestion picked from the label finds the same receipt prices.
+    assert store_key(label) == key
 
 
 def test_store_key_of_nothing_is_empty():
