@@ -277,3 +277,79 @@ async def test_saved_batches_add_up_to_what_the_solver_covered():
     for r, recipe in enumerate(plan.recipes):
         for ing, draft in zip(recipe.ingredients, best.recipes[r].ingredients, strict=True):
             assert ing["grams"] == ing["grams_per_serving"] * best.result.servings[r]
+
+
+async def test_saved_recipes_carry_an_everyday_unit():
+    from app.models.meal_plan import MealPlan
+    from app.services.plan_generation import fill_plan
+
+    best, notes = await generator().generate(request(), SUNDAY)
+    plan = MealPlan()
+    fill_plan(plan, best, notes)
+    by_name = {i["name"]: i for i in plan.recipes[0].ingredients}
+    assert (by_name["white rice"]["unit"], by_name["white rice"]["grams_per_unit"]) == ("cup", 185)
+    assert (by_name["olive oil"]["unit"], by_name["olive oil"]["grams_per_unit"]) == ("tbsp", 14)
+    # No unit from Claude (an older draft): grams.
+    assert (by_name["broccoli"]["unit"], by_name["broccoli"]["grams_per_unit"]) == ("g", 1.0)
+    # Assumed staples are listed in the recipe's unit, not grams.
+    oil = next(g for g in plan.grocery_items if g.name == "Olive oil")
+    assert oil.in_kitchen and oil.unit == "tbsp"
+
+
+async def test_kitchen_items_are_listed_in_the_users_unit():
+    from app.models.meal_plan import MealPlan
+    from app.services.plan_generation import fill_plan
+
+    analysis = RequestAnalysis(
+        restricted_terms=[],
+        dish_count=None,
+        staples_on_hand=True,
+        taste_notes="",
+        inventory=[
+            InventoryWeight(name="Chicken breast", grams=2268),
+            InventoryWeight(name="White rice", grams=10_000),
+        ],
+    )
+
+    def from_kitchen(brief):
+        recipes = bowls_for(brief)
+        for r in recipes:
+            r.ingredients[0].inventory_name = "chicken breast"
+            r.ingredients[1].inventory_name = "white rice"
+        return recipes
+
+    best, notes = await generator(FakeDrafter([from_kitchen], analysis=analysis)).generate(
+        request(
+            restricted_ingredients=[],
+            inventory=[
+                {"name": "chicken breast", "quantity": 5, "unit": "lb"},
+                {"name": "white rice", "quantity": 1, "unit": "bag"},
+            ],
+        ),
+        SUNDAY,
+    )
+    plan = MealPlan()
+    fill_plan(plan, best, notes)
+    kitchen = {g.name: g for g in plan.grocery_items if g.in_kitchen}
+    chicken, rice = kitchen["Chicken breast"], kitchen["White rice"]
+    assert chicken.unit == "lb" and 0 < chicken.quantity <= 5
+    # 5 lb is 2268 g, so the pounds used are the grams used at that rate.
+    used = sum(150 * m.portion for m in best.result.meals)
+    assert chicken.quantity == pytest.approx(min(used, 2268) * 5 / 2268, abs=0.01)
+    assert rice.unit == "bag" and 0 < rice.quantity <= 1
+
+
+def test_unusable_units_fall_back_to_grams():
+    from app.services.plan_generation import display_unit
+
+    assert display_unit("egg", 50) == ("egg", 50)
+    assert display_unit("  ", 50) == ("g", 1.0)
+    assert display_unit("cup", 0) == ("g", 1.0)
+
+
+def test_old_drafts_without_units_still_load():
+    from app.services.recipe_ai import DraftIngredient
+
+    old = ingredient("eggs", 100).model_dump(mode="json")
+    del old["unit"], old["grams_per_unit"]
+    assert DraftIngredient.model_validate(old).unit == "g"

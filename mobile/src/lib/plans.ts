@@ -58,6 +58,10 @@ export type RecipeIngredient = {
   grams_per_serving: number;
   /** For the whole batch. */
   grams: number;
+  /** The everyday unit it's shown in ("egg", "cup", "tbsp"), and grams in one. Missing on
+   * plans made before units, which show grams. */
+  unit?: string;
+  grams_per_unit?: number;
 };
 
 export type Recipe = {

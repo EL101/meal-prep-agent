@@ -98,6 +98,12 @@ class GroceryLine:
     package: Package
     on_hand_grams: int = 0
     staple: bool = False
+    # How the first recipe using it measures it, for amounts shown in everyday units.
+    unit: str = "g"
+    grams_per_unit: float = 1.0
+    # The kitchen item's amount as the user confirmed it on A2 ("6", "5 lb").
+    on_hand_quantity: float | None = None
+    on_hand_unit: str | None = None
 
 
 @dataclass(frozen=True)
@@ -227,10 +233,14 @@ class PlanGenerator:
         # Kept dishes count toward their window's dishes; Claude writes the rest.
         counts = [max(c, len(k)) for c, k in zip(counts, kept, strict=True)]
         # Only credit what the user said is in their kitchen, whatever Claude returned.
-        given = {" ".join(words(i.name)) for i in request.inventory}
+        given = {" ".join(words(i.name)): i for i in request.inventory}
         analysis = analysis.model_copy(
             update={
-                "inventory": [i for i in analysis.inventory if " ".join(words(i.name)) in given],
+                "inventory": [
+                    i.model_copy(update={"quantity": item.quantity, "unit": item.unit})
+                    for i in analysis.inventory
+                    if (item := given.get(" ".join(words(i.name)))) is not None
+                ],
                 "restricted_terms": terms,
             }
         )
@@ -623,7 +633,7 @@ class PlanGenerator:
         analysis: RequestAnalysis,
         store_packages: Mapping[str, Package] | None = None,
     ) -> list[GroceryLine]:
-        on_hand = {" ".join(words(i.name)): max(0, round(i.grams)) for i in analysis.inventory}
+        kitchen = {" ".join(words(i.name)): i for i in analysis.inventory}
         lines: dict[str, GroceryLine] = {}
         for recipe in recipes:
             for ing in recipe.ingredients:
@@ -645,11 +655,16 @@ class PlanGenerator:
                             self.price_factor,
                         ),
                         staple=analysis.staples_on_hand and is_staple(ing.name),
+                        unit=ing.unit,
+                        grams_per_unit=ing.grams_per_unit,
                     )
                 inv = " ".join(words(ing.inventory_name or ""))
-                if inv in on_hand:
+                if inv in kitchen:
                     # Each kitchen item counts once, toward the first line that uses it.
-                    lines[key].on_hand_grams += on_hand.pop(inv)
+                    item = kitchen.pop(inv)
+                    lines[key].on_hand_grams += max(0, round(item.grams))
+                    lines[key].on_hand_quantity = item.quantity
+                    lines[key].on_hand_unit = item.unit
         return list(lines.values())
 
     def _grams(self, recipe: DraftRecipe, index: dict[str, GroceryLine]) -> dict[str, int]:
@@ -733,6 +748,29 @@ def serving_grams(ing: DraftIngredient) -> int:
     return max(1, round(ing.grams_per_serving))
 
 
+def display_unit(unit: str, grams_per_unit: float) -> tuple[str, float]:
+    """The unit amounts are shown in, and grams in one. Grams when Claude's unit is unusable."""
+    unit = " ".join(unit.split())[:32]
+    if not unit or not grams_per_unit > 0:
+        return "g", 1.0
+    return unit, grams_per_unit
+
+
+def kitchen_amount(line: GroceryLine, used_grams: float) -> tuple[float, str]:
+    """What a recipe uses from the kitchen, in the unit the user gave on A2 ("3", "2.5 lb").
+
+    Without a user amount (assumed staples, or an item with no quantity), it's in the recipe's
+    unit. The mobile app rounds and words it.
+    """
+    if line.on_hand_quantity and line.on_hand_grams:
+        quantity = line.on_hand_quantity * used_grams / line.on_hand_grams
+        unit = (line.on_hand_unit or "").strip()
+    else:
+        unit, per = display_unit(line.unit, line.grams_per_unit)
+        quantity = used_grams / per
+    return round(quantity, 2), unit[:32]
+
+
 def _with_cap(data: SolverInput, cap: int) -> SolverInput:
     return replace(data, budget_cap_cents=cap)
 
@@ -760,8 +798,12 @@ def fill_plan(plan: MealPlan, best: Candidate, notes: list[str]) -> None:
                     # Exact (servings are quarter steps), so the batches add up to what
                     # the solver bought packages for.
                     "grams": serving_grams(ing) * result.servings[r],
+                    # The app shows grams / grams_per_unit in this unit: "6 eggs", "1½ cups".
+                    "unit": unit,
+                    "grams_per_unit": per,
                 }
                 for ing in draft.ingredients
+                for unit, per in [display_unit(ing.unit, ing.grams_per_unit)]
             ],
             steps=draft.steps,
             draft=draft.model_dump(mode="json"),
@@ -789,12 +831,14 @@ def fill_plan(plan: MealPlan, best: Candidate, notes: list[str]) -> None:
     for line in best.groceries:
         bought = result.packages.get(line.key, 0)
         if line.staple or line.on_hand_grams:
+            used = min(needed.get(line.key, 0), line.on_hand_grams or math.inf)
+            quantity, unit = kitchen_amount(line, used)
             grocery_items.append(
                 GroceryItem(
                     name=line.name,
                     category=line.package.category,
-                    quantity=round(min(needed.get(line.key, 0), line.on_hand_grams or math.inf)),
-                    unit="g",
+                    quantity=quantity,
+                    unit=unit,
                     price_cents=0,
                     price_source=PriceSource.IN_KITCHEN,
                     in_kitchen=True,

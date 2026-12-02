@@ -12,7 +12,8 @@ from datetime import date
 from typing import Protocol
 
 import anthropic
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from app.models.grocery_item import GroceryCategory
 from app.schemas.plan import Equipment
@@ -31,6 +32,10 @@ class PlanGenerationError(Exception):
 class InventoryWeight(BaseModel):
     name: str = Field(description="The kitchen item's name, exactly as given")
     grams: float = Field(description="Estimated total weight on hand, in grams")
+    # The amount the user confirmed on A2 ("6", "5 lb"), filled in by code, not Claude, so the
+    # grocery list can show what's used from the kitchen in the user's own unit.
+    quantity: SkipJsonSchema[float | None] = None
+    unit: SkipJsonSchema[str | None] = None
 
 
 class RequestAnalysis(BaseModel):
@@ -50,9 +55,33 @@ class RequestAnalysis(BaseModel):
     inventory: list[InventoryWeight]
 
 
+def _require_all(schema: dict) -> None:
+    schema["required"] = list(schema.get("properties", {}))
+
+
 class DraftIngredient(BaseModel):
+    # Claude must fill every field. The defaults are only for drafts saved before a field
+    # existed, which re-plans and swaps load again.
+    model_config = ConfigDict(json_schema_extra=_require_all)
+
     name: str = Field(description="Plain ingredient name, e.g. 'chicken thighs'")
     grams_per_serving: float = Field(description="Raw weight in one serving, in grams")
+    unit: str = Field(
+        default="g",
+        description=(
+            "The everyday unit a home cook measures this in, singular: a count for whole "
+            "items ('egg', 'clove', 'onion', 'tortilla', 'can'), 'cup', 'tbsp' or 'tsp' for "
+            "grains, liquids, sauces and spices, 'lb' or 'oz' for meat, fish and cheese. 'g' "
+            "only when nothing else fits."
+        ),
+    )
+    grams_per_unit: float = Field(
+        default=1.0,
+        description=(
+            "Grams in ONE of that unit, e.g. egg 50, garlic clove 5, cup of dry rice 185, "
+            "tbsp olive oil 14, lb 454, oz 28"
+        ),
+    )
     category: GroceryCategory
     price_key: str | None = Field(
         description="The matching key from the BLS price list, or null if none matches"
@@ -143,7 +172,9 @@ Rules:
 - Each cook day's dishes together must fit in the session's hands-on minutes. Oven, slow \
 cooker or rice cooker time can overlap, so count only hands-on time.
 - When a cook day covers more than 4 days, every dish that day must freeze and reheat well.
-- Ingredients are for ONE serving, in raw grams.
+- Ingredients are for ONE serving, in raw grams. Also give each one the unit a cook would \
+measure it in and the grams in one of that unit (eggs by the egg, rice by the cup, oil by the \
+tbsp, chicken by the lb), so amounts read naturally: never weigh eggs or garlic in grams.
 - Set price_key when an ingredient is one of the BLS price list items, and inventory_name \
 when it uses something already in the kitchen. Use kitchen items first.
 - Favor cheap, filling, protein-dense staples: the whole week must cost well under the budget."""
