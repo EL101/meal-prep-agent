@@ -1,5 +1,6 @@
 import json
 import uuid
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -8,9 +9,9 @@ from app.config import Settings
 from app.models.inventory_scan import InventoryScan
 from app.services.kitchen_ai import KitchenScanResult, ScanError, ScannedItem
 from app.services.kroger import KrogerClient, KrogerPrice, _best_price, size_grams
-from app.services.photo_storage import SupabasePhotoStorage
+from app.services.photo_storage import StorageError, SupabasePhotoStorage
 from app.services.plan_generation import PlanGenerator, run_plan_job
-from app.services.scan import clean_items, run_scan_job
+from app.services.scan import STALE_SCAN, clean_items, expire_stale_scans, run_scan_job
 from tests.conftest import SUPABASE_URL, make_token
 from tests.plan_fakes import FakeDrafter, FakeNutrition
 from tests.test_auth import _mock_supabase, auth
@@ -653,3 +654,49 @@ def test_identity_options_are_tidied():
         ("rice", False, "identity", ["rice", "quinoa"]),
         ("bread", False, "presence", None),
     ]
+
+
+@pytest.mark.parametrize("reader", [FakeReader(), FakeReader(ScanError("Couldn't read these."))])
+def test_photos_are_deleted_once_the_read_finishes(client, token, reader):
+    body = scan(client, token, reader)
+    assert body["status"] in ("ready", "failed")
+    assert client.photo_storage.files == {}
+
+    async def paths():
+        async with client.sessionmaker() as session:
+            row = await session.get(InventoryScan, uuid.UUID(body["id"]))
+            return [p["path"] for p in row.photos]
+
+    # Still listed, so deleting the account covers them if this delete had failed.
+    assert len(client.portal.call(paths)) == 2
+
+
+def test_a_failed_photo_delete_keeps_the_read(client, token, monkeypatch):
+    async def fail(paths):
+        raise StorageError("down")
+
+    monkeypatch.setattr(client.photo_storage, "delete", fail)
+    body = scan(client, token)
+    assert body["status"] == "ready" and body["items"]
+    assert len(client.photo_storage.files) == 2
+
+
+def test_stale_pending_scans_fail_and_lose_their_photos(client, token):
+    stale = upload(client, token).json()["id"]
+    fresh = upload(client, token).json()["id"]
+    client.plan_queue.scan_ids.clear()  # Both jobs were lost.
+
+    async def age_and_expire():
+        async with client.sessionmaker() as session:
+            row = await session.get(InventoryScan, uuid.UUID(stale))
+            row.created_at -= STALE_SCAN + timedelta(minutes=1)
+            await session.commit()
+        async with client.sessionmaker() as session:
+            return await expire_stale_scans(session, client.photo_storage)
+
+    assert client.portal.call(age_and_expire) == 1
+    expired = client.get(f"/scans/{stale}", headers=auth(token)).json()
+    assert expired["status"] == "failed" and "too long" in expired["error"]
+    assert client.get(f"/scans/{fresh}", headers=auth(token)).json()["status"] == "pending"
+    assert all(f"/{fresh}/" in path for path in client.photo_storage.files)
+    assert len(client.photo_storage.files) == 2

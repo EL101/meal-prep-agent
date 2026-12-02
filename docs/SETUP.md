@@ -41,7 +41,7 @@ Grocery prices come from the BLS API. Plan jobs fetch them at most once a day in
 Kitchen scans (A1 and A2, one time):
 1. Photos are stored in a private Supabase Storage bucket, `kitchen-photos`, which the API creates on the first upload with the Supabase secret key. Nothing to set up in Supabase; the bucket needs no storage policies because only the backend reads it.
 2. The worker downloads the photos to send them to Claude, so give the worker service `SUPABASE_URL` and `SUPABASE_SECRET_KEY` too (the API already has them).
-3. Deleting an account deletes its photos as well.
+3. Photos are only a hand-off from the API to the worker: they're deleted as soon as the read finishes, whether it worked or not. The app re-uploads from the phone for any new scan. An hourly worker job fails scans still pending after an hour (their job was lost) and deletes their photos. Deleting an account deletes any photos left over as well.
 
 Kroger prices (optional, one time):
 1. Create an app at [developer.kroger.com](https://developer.kroger.com) (free) with the **Product** API (scope `product.compact`). Production keys work right away for public product and location data.

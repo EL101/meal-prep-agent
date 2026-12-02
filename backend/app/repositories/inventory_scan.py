@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import Sequence
+from datetime import datetime
 
 from sqlalchemy import func, select
 
@@ -28,6 +29,15 @@ class InventoryScanRepository(BaseRepository[InventoryScan]):
             .execution_options(populate_existing=True)
         )
         return result.scalar_one_or_none()
+
+    async def pending_created_before(self, cutoff: datetime) -> list[InventoryScan]:
+        """Scans still pending since before `cutoff`, whose job was lost. Locked until commit."""
+        result = await self.session.execute(
+            select(InventoryScan)
+            .where(InventoryScan.status == ScanStatus.PENDING, InventoryScan.created_at < cutoff)
+            .with_for_update(skip_locked=True)
+        )
+        return list(result.scalars())
 
     async def many_for_user(
         self, scan_ids: Sequence[uuid.UUID], user_id: uuid.UUID

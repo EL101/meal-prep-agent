@@ -12,6 +12,7 @@ import re
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -266,6 +267,10 @@ async def read_scan(
         # Remembered for later plans at this store (see receipt_memory).
         await save_scan_prices(session, scan)
     await session.commit()
+    # The items are saved, and the app re-uploads from the phone for any new scan, so nothing
+    # reads these photos again. Paths stay on the row so deleting the account still covers
+    # them if this fails.
+    await _delete_photos(storage, photos, scan_id)
     logger.info(
         "scan %s %s: %d items; claude tokens in=%s out=%s",
         scan_id,
@@ -274,6 +279,34 @@ async def read_scan(
         scan.claude_input_tokens,
         scan.claude_output_tokens,
     )
+
+
+async def _delete_photos(storage: PhotoStorage, photos: list[dict], scan_id: uuid.UUID) -> None:
+    try:
+        await storage.delete([p["path"] for p in photos if p.get("path")])
+    except StorageError:
+        logger.warning("scan %s: couldn't delete its photos", scan_id, exc_info=True)
+
+
+# A scan pending this long lost its job (a restart, say): reads end within minutes.
+STALE_SCAN = timedelta(hours=1)
+
+
+async def expire_stale_scans(
+    session: AsyncSession, storage: PhotoStorage, now: datetime | None = None
+) -> int:
+    """Fail scans whose job never finished and delete their photos. Returns how many."""
+    now = now or datetime.now(UTC)
+    scans = await InventoryScanRepository(session).pending_created_before(now - STALE_SCAN)
+    for scan in scans:
+        scan.status = ScanStatus.FAILED
+        scan.error = "Reading your photos took too long. Try again."
+    await session.commit()
+    for scan in scans:
+        await _delete_photos(storage, list(scan.photos or []), scan.id)
+    if scans:
+        logger.info("expired %d stale scans", len(scans))
+    return len(scans)
 
 
 async def run_scan_job(
