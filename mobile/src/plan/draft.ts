@@ -7,6 +7,7 @@ import {
   initialKitchen,
   kitchenFromAnswers,
   kitchenReducer,
+  scanIdsFor,
   usesScan,
   type KitchenAction,
   type KitchenState,
@@ -282,7 +283,7 @@ export function toPlanRequest(draft: PlanDraft, tz: string): PlanRequest {
     restricted_ingredients: draft.restricted,
     // The items checked on A2, and their scan so the plan can use receipt prices.
     inventory: confirmedInventory(draft.kitchen),
-    scan_ids: usesScan(draft.kitchen) && draft.kitchen.scan ? [draft.kitchen.scan.id] : [],
+    scan_ids: scanIdsFor(draft.kitchen),
     tz,
   };
 }

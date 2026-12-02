@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import AddPhotosSheet from '../../components/AddPhotosSheet';
 import FlowScreen, { FlowButton } from '../../components/FlowScreen';
 import { CheckIcon, PlusIcon } from '../../components/Icons';
 import { StepButton } from '../../components/Controls';
@@ -12,12 +13,14 @@ import {
   formatQuantity,
   isConfirmed,
   localId,
+  MAX_PHOTOS,
   photosKey,
   scannedFromText,
   stepQuantity,
   unanswered,
   type ItemAnswer,
   type KitchenItem,
+  type KitchenPhoto,
 } from '../../plan/kitchen';
 import { usePlanDraft } from '../../plan/usePlanDraft';
 import { colors, fonts } from '../../theme';
@@ -44,6 +47,7 @@ export default function ItemsScreen() {
   const [attempt, setAttempt] = useState(0);
   const [editing, setEditing] = useState<KitchenItem | 'new' | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     if (items) {
@@ -97,23 +101,37 @@ export default function ItemsScreen() {
     };
   }, [scanId, items, attempt, dispatch]);
 
-  const retry = async () => {
-    if (state.kind !== 'failed' || !state.rescan) {
-      setAttempt((n) => n + 1);
-      return;
-    }
+  // Scans the whole photo set again. The list read so far, with the user's answers and edits,
+  // stays, and the new scan only adds foods that aren't on it yet.
+  const rescan = async (photos: KitchenPhoto[]) => {
     setState({ kind: 'reading' });
-    const photos = kitchen.photos;
     const replaces = scanId;
     try {
       const scan = await createScan(photos.map((p) => ({ uri: p.uri, kind: p.kind })));
       // Ignored if a newer scan started meanwhile; either way, show whichever scan is current.
-      dispatch({ type: 'scanStarted', scanId: scan.id, photosKey: photosKey(photos), replaces });
+      dispatch({ type: 'scanStarted', scanId: scan.id, photosKey: photosKey(photos), replaces, keepAll: true });
       setAttempt((n) => n + 1);
     } catch (e) {
       const message = e instanceof ApiError && e.status !== 401 ? e.message : 'Couldn’t upload your photos.';
       setState({ kind: 'failed', message, rescan: true });
     }
+  };
+
+  const retry = () => {
+    if (state.kind !== 'failed' || !state.rescan) {
+      setAttempt((n) => n + 1);
+      return;
+    }
+    rescan(kitchen.photos);
+  };
+
+  const room = MAX_PHOTOS - kitchen.photos.length;
+  const addPhotos = (picked: KitchenPhoto[]) => {
+    setAdding(false);
+    // The same cap as the reducer, so the upload matches the photos A1 will show.
+    const photos = [...kitchen.photos, ...picked].slice(0, MAX_PHOTOS);
+    dispatch({ type: 'addPhotos', photos: picked });
+    rescan(photos);
   };
 
   // Opened without a scan or kept items (a deep link or reload): start from the photos.
@@ -132,14 +150,16 @@ export default function ItemsScreen() {
       {kitchen.photos.map((photo) => (
         <Image key={photo.id} source={{ uri: photo.uri }} style={styles.thumb} accessibilityIgnoresInvertColors />
       ))}
-      <Pressable
-        onPress={() => router.back()}
-        accessibilityRole="button"
-        accessibilityLabel="Add or change photos"
-        style={({ pressed }) => [styles.addTile, pressed && { backgroundColor: colors.whitePressed }]}
-      >
-        <PlusIcon size={22} color={colors.inkMuted} />
-      </Pressable>
+      {state.kind === 'ready' && items && room > 0 ? (
+        <Pressable
+          onPress={() => setAdding(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Add photos"
+          style={({ pressed }) => [styles.addTile, pressed && { backgroundColor: colors.whitePressed }]}
+        >
+          <PlusIcon size={22} color={colors.inkMuted} />
+        </Pressable>
+      ) : null}
     </View>
   );
 
@@ -186,7 +206,11 @@ export default function ItemsScreen() {
       onBack={() => router.back()}
       title="Check what we found"
       // A re-plan's kept items have no photos on this device.
-      subtitle={kinds.length ? scannedFromText(kinds) : 'From this week’s plan. Change anything that’s off.'}
+      subtitle={
+        kinds.length
+          ? scannedFromText(kinds, items.some((i) => i.kept))
+          : 'From this week’s plan. Change anything that’s off.'
+      }
       footer={
         <>
           {waiting > 0 ? (
@@ -199,7 +223,7 @@ export default function ItemsScreen() {
         </>
       }
     >
-      {kinds.length ? thumbs : null}
+      {thumbs}
 
       {unsure.length > 0 ? (
         <>
@@ -261,6 +285,13 @@ export default function ItemsScreen() {
         </View>
       )}
 
+      <AddPhotosSheet
+        visible={adding}
+        room={room}
+        defaultKind={kitchen.mode === 'fridge' ? 'fridge' : 'receipt'}
+        onAdd={addPhotos}
+        onCancel={() => setAdding(false)}
+      />
       <ItemEditor
         item={editing === 'new' ? null : editing}
         visible={editing !== null}

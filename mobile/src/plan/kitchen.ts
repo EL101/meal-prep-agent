@@ -31,6 +31,8 @@ export type KitchenItem = {
   answer: ItemAnswer;
   /** Added by hand on A2. */
   added?: boolean;
+  /** Kept from the plan being re-planned. Like added items, no photo on this device backs it. */
+  kept?: boolean;
 };
 
 export type KitchenState = {
@@ -40,9 +42,23 @@ export type KitchenState = {
   scan: { id: string; photosKey: string } | null;
   /** The A2 list, once the scan is read. Edits live here. */
   items: KitchenItem[] | null;
+  /** While a new scan is read: the items it adds to, rather than replaces (see `scanStarted`). */
+  carried: KitchenItem[] | null;
+  /** A re-plan's scans: their items are kept on the list, and their receipt prices still count. */
+  keptScanIds: string[];
+  /** Foods removed on A2 (casefolded), so scanning the same photos again doesn't bring them back. */
+  removed: string[];
 };
 
-export const initialKitchen: KitchenState = { mode: 'receipt', photos: [], scan: null, items: null };
+export const initialKitchen: KitchenState = {
+  mode: 'receipt',
+  photos: [],
+  scan: null,
+  items: null,
+  carried: null,
+  keptScanIds: [],
+  removed: [],
+};
 
 export type KitchenAction =
   | { type: 'kitchenMode'; mode: KitchenMode }
@@ -50,7 +66,10 @@ export type KitchenAction =
   | { type: 'removePhoto'; id: string }
   // `replaces`: the scan id when the upload began. A completion is ignored if another scan
   // started since, or the photos changed, so a slow upload never replaces a newer scan.
-  | { type: 'scanStarted'; scanId: string; photosKey: string; replaces: string | null }
+  // `keepAll`: photos were added on A2, so the new scan's items join the whole current list,
+  // answers and edits included. Otherwise (a new photo set on A1) only the items no photo
+  // backs, typed in or kept from a re-plan, stay.
+  | { type: 'scanStarted'; scanId: string; photosKey: string; replaces: string | null; keepAll: boolean }
   | { type: 'scanRead'; scanId: string; items: ScanItem[] }
   // `changes`: the option picked for an identity question, or the amount for an amount one.
   | { type: 'answerItem'; id: string; answer: ItemAnswer; changes?: Partial<Pick<KitchenItem, 'name' | 'quantity'>> }
@@ -77,17 +96,37 @@ export function kitchenReducer(state: KitchenState, action: KitchenAction): Kitc
       if (room <= 0) return state;
       return { ...state, photos: [...state.photos, ...action.photos.slice(0, room)] };
     }
-    case 'removePhoto':
-      return { ...state, photos: state.photos.filter((p) => p.id !== action.id) };
-    case 'scanStarted':
+    case 'removePhoto': {
+      const photos = state.photos.filter((p) => p.id !== action.id);
+      const list = state.items ?? state.carried ?? [];
+      // A re-plan with its added photos all removed goes back to the plan's items (and any typed
+      // in), so A1 shows them again instead of an empty kitchen.
+      if (photos.length === 0 && list.some((i) => i.kept)) {
+        return { ...state, photos, scan: null, items: list.filter((i) => i.kept || i.added), carried: null };
+      }
+      return { ...state, photos };
+    }
+    case 'scanStarted': {
       if ((state.scan?.id ?? null) !== action.replaces || photosKey(state.photos) !== action.photosKey) return state;
-      return { ...state, scan: { id: action.scanId, photosKey: action.photosKey }, items: null };
-    case 'scanRead':
-      // Only the first read of the current scan, so edits survive polling and going back.
-      if (state.scan?.id !== action.scanId || state.items !== null) return state;
+      const current = state.items ?? state.carried ?? [];
       return {
         ...state,
-        items: action.items.map((item) => ({
+        scan: { id: action.scanId, photosKey: action.photosKey },
+        items: null,
+        carried: action.keepAll ? current : current.filter((i) => i.added || i.kept),
+        // A new photo set on A1 starts over; adding photos on A2 rescans the ones already read.
+        removed: action.keepAll ? state.removed : [],
+      };
+    }
+    case 'scanRead': {
+      // Only the first read of the current scan, so edits survive polling and going back.
+      if (state.scan?.id !== action.scanId || state.items !== null) return state;
+      const carried = state.carried ?? [];
+      // A food already on the list keeps its entry, with the user's answer and edits.
+      const onList = new Set([...carried.map((i) => i.name.trim().toLowerCase()), ...state.removed]);
+      const read: KitchenItem[] = action.items
+        .filter((item) => !onList.has(item.name.trim().toLowerCase()))
+        .map((item) => ({
           id: localId('item'),
           name: item.name,
           quantity: item.quantity,
@@ -97,8 +136,9 @@ export function kitchenReducer(state: KitchenState, action: KitchenAction): Kitc
           doubt: item.sure ? null : (item.doubt ?? 'presence'),
           alternatives: item.alternatives ?? null,
           answer: null,
-        })),
-      };
+        }));
+      return { ...state, items: [...carried, ...read], carried: null };
+    }
     case 'answerItem':
       return {
         ...state,
@@ -112,8 +152,14 @@ export function kitchenReducer(state: KitchenState, action: KitchenAction): Kitc
         items: exists ? items.map((i) => (i.id === action.item.id ? action.item : i)) : [...items, action.item],
       };
     }
-    case 'removeItem':
-      return { ...state, items: (state.items ?? []).filter((i) => i.id !== action.id) };
+    case 'removeItem': {
+      const item = state.items?.find((i) => i.id === action.id);
+      return {
+        ...state,
+        items: (state.items ?? []).filter((i) => i.id !== action.id),
+        removed: item ? [...state.removed, item.name.trim().toLowerCase()] : state.removed,
+      };
+    }
   }
 }
 
@@ -150,16 +196,15 @@ export function hasKeptItems(kitchen: KitchenState): boolean {
 }
 
 /**
- * A re-plan's kitchen: the items confirmed for the plan, all counted as had, and their scan
- * (for receipt prices). The photos stay on the server; A1 shows the items instead.
+ * A re-plan's kitchen: the items confirmed for the plan, all counted as had, and their scans
+ * (for receipt prices). There are no photos on the device; A1 shows the items instead, and
+ * photos added on A2 are scanned on top of them.
  */
 export function kitchenFromAnswers(answers: Pick<PlanAnswers, 'inventory' | 'scan_ids'>): KitchenState {
   if (answers.inventory.length === 0) return { ...initialKitchen, mode: 'skip' };
-  const scanId = answers.scan_ids[0];
   return {
-    mode: 'receipt',
-    photos: [],
-    scan: scanId ? { id: scanId, photosKey: photosKey([]) } : null,
+    ...initialKitchen,
+    keptScanIds: answers.scan_ids,
     items: answers.inventory.map((item) => ({
       id: localId('item'),
       name: item.name,
@@ -168,8 +213,15 @@ export function kitchenFromAnswers(answers: Pick<PlanAnswers, 'inventory' | 'sca
       note: '',
       sure: true,
       answer: 'have' as const,
+      kept: true,
     })),
   };
+}
+
+/** The request's scan ids: a re-plan's kept scans, and the scan of the current photos. */
+export function scanIdsFor(kitchen: KitchenState): string[] {
+  if (!usesScan(kitchen)) return [];
+  return [...kitchen.keptScanIds, ...(kitchen.scan ? [kitchen.scan.id] : [])].slice(-5);
 }
 
 /** The request's inventory: the items the user confirmed on A2. */
@@ -222,8 +274,9 @@ export function parseQuantity(text: string): number | null | undefined {
 
 const COUNT_WORDS = ['no', 'one', 'two', 'three', 'four', 'five'];
 
-/** "From your grocery receipt and one fridge photo." */
-export function scannedFromText(kinds: PhotoKind[]): string {
+/** "From your grocery receipt and one fridge photo.", or with `withPlan` (a re-plan's kept items
+ * plus new photos) "From this week’s plan and your grocery receipt." */
+export function scannedFromText(kinds: PhotoKind[], withPlan = false): string {
   const receipts = kinds.filter((k) => k === 'receipt').length;
   const fridge = kinds.length - receipts;
   const parts: string[] = [];
@@ -231,5 +284,6 @@ export function scannedFromText(kinds: PhotoKind[]): string {
   else if (receipts > 1) parts.push(`${COUNT_WORDS[receipts] ?? receipts} grocery receipts`);
   if (fridge === 1) parts.push(`${receipts ? 'one' : 'your'} fridge photo`);
   else if (fridge > 1) parts.push(`${COUNT_WORDS[fridge] ?? fridge} fridge photos`);
+  if (withPlan) parts.unshift('this week’s plan');
   return parts.length ? `From ${parts.join(' and ')}.` : 'Add what’s in your kitchen.';
 }
