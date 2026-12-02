@@ -251,11 +251,11 @@ async def test_solver_grams_match_the_saved_recipe():
 
 async def test_saved_batches_add_up_to_what_the_solver_covered():
     from app.models.meal_plan import MealPlan
-    from app.services.plan_generation import _fill_plan
+    from app.services.plan_generation import fill_plan
 
     best, notes = await generator().generate(request(), SUNDAY)
     plan = MealPlan()
-    _fill_plan(plan, best, notes)
+    fill_plan(plan, best, notes)
     for r, recipe in enumerate(plan.recipes):
         for ing, draft in zip(recipe.ingredients, best.recipes[r].ingredients, strict=True):
             assert ing["grams"] == ing["grams_per_serving"] * best.result.servings[r]

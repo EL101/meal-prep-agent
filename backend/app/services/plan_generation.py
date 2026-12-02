@@ -100,6 +100,20 @@ class LockedMeal:
     recipe: DraftRecipe
 
 
+@dataclass(frozen=True)
+class FixedMeal:
+    """A meal whose dish is already chosen, for `PlanGenerator.reprice`.
+
+    `recipe` indexes the recipes passed with it. A locked meal also keeps its `portion`;
+    None lets the solver set it.
+    """
+
+    day: date
+    meal_number: int
+    recipe: int
+    portion: float | None = None
+
+
 @dataclass
 class Candidate:
     """One solved draft."""
@@ -129,7 +143,7 @@ class Attempt:
     fits: bool = False
 
 
-def _dollars(cents: int) -> str:
+def dollars(cents: int) -> str:
     return f"${cents / 100:,.2f}".replace(".00", "")
 
 
@@ -163,6 +177,8 @@ class PlanGenerator:
         self.kroger_location_id: str | None = None
         # The store's prices relative to BLS averages, from the user's receipts; None if unknown.
         self.price_factor: float | None = None
+        # What Claude read from the request, never-include terms expanded; set by `generate`.
+        self.analysis: RequestAnalysis | None = None
 
     async def generate(
         self,
@@ -200,9 +216,11 @@ class PlanGenerator:
         given = {" ".join(words(i.name)) for i in request.inventory}
         analysis = analysis.model_copy(
             update={
-                "inventory": [i for i in analysis.inventory if " ".join(words(i.name)) in given]
+                "inventory": [i for i in analysis.inventory if " ".join(words(i.name)) in given],
+                "restricted_terms": terms,
             }
         )
+        self.analysis = analysis
 
         brief = RecipeBrief(
             sessions=[
@@ -250,7 +268,7 @@ class PlanGenerator:
 
         if best is None:
             raise PlanGenerationError(
-                f"Couldn't fit a week of meals under {_dollars(request.budget_cents)} with these "
+                f"Couldn't fit a week of meals under {dollars(request.budget_cents)} with these "
                 "settings. Try a higher budget, more cook time or fewer restrictions."
                 if not problems or any("budget" in p for p in problems)
                 else "Couldn't write recipes that fit your settings. Try again, or loosen "
@@ -266,6 +284,9 @@ class PlanGenerator:
         if best.result.total_cents > request.budget_cents:
             raise PlanGenerationError("The plan went over budget, so no plan.")
 
+        return best, self.plan_notes(best, request)
+
+    def plan_notes(self, best: Candidate, request: PlanRequest) -> list[str]:
         notes = self._notes(best, request)
         if self.price_factor is not None:
             change = round(abs(self.price_factor - 1) * 100)
@@ -273,7 +294,61 @@ class PlanGenerator:
                 f"Average prices are {change}% {'higher' if self.price_factor > 1 else 'lower'} "
                 f"here, to match your receipts from {request.store.name}."
             )
-        return best, notes
+        return notes
+
+    async def reprice(
+        self,
+        request: PlanRequest,
+        windows: list[CookWindow],
+        recipes: list[DraftRecipe],
+        kcal: list[int],
+        protein: list[int],
+        analysis: RequestAnalysis,
+        meals: Sequence[FixedMeal],
+        latest_prices: dict[str, int] | None = None,
+        receipts: Mapping[str, ReceiptPrice] | None = None,
+        price_factor: float | None = None,
+    ) -> Candidate | None:
+        """Re-price and re-portion a week whose dishes are all chosen, with no Claude call.
+
+        Each meal keeps the dish it's given; a locked meal keeps its portion too. The solver
+        sets every other portion and the packages to buy, under the budget's safety margin.
+        None when the week can't fit under it.
+        """
+        self.latest_prices = latest_prices or {}
+        self.receipt_prices = receipts or {}
+        self.price_factor = price_factor
+        self.kroger_location_id = request.store.kroger_location_id
+        by_cook_day = {w.cook_day: i for i, w in enumerate(windows)}
+        window_of = [by_cook_day[r.cook_day] for r in recipes]
+        data, groceries = await self._problem(
+            recipes, window_of, kcal, protein, request, windows, analysis
+        )
+        slots = {(slot.day, slot.meal_number): s for s, slot in enumerate(data.slots)}
+        placed = [m for m in meals if (m.day, m.meal_number) in slots]
+        data = replace(
+            data,
+            pinned={slots[(m.day, m.meal_number)]: m.recipe for m in placed},
+            fixed_portions={
+                slots[(m.day, m.meal_number)]: m.portion for m in placed if m.portion is not None
+            },
+        )
+        result = await asyncio.to_thread(self.solve, data)
+        if result is None:
+            return None
+        return Candidate(
+            recipes=recipes,
+            windows=window_of,
+            kcal=kcal,
+            protein=protein,
+            groceries=groceries,
+            result=result,
+            within_margin=True,
+            goal_miss=_goal_miss(result.avg_kcal, request.daily_kcal)
+            + _goal_miss(result.avg_protein_g, request.daily_protein_g),
+            missing_dishes=0,
+            locked_slots=frozenset((m.day, m.meal_number) for m in placed if m.portion is not None),
+        )
 
     async def _try(
         self,
@@ -331,6 +406,70 @@ class PlanGenerator:
             window_of.extend([w] * len(kept))
 
         kcal, protein = await self._nutrition(recipes)
+        data, groceries = await self._problem(
+            recipes, window_of, kcal, protein, request, windows, analysis
+        )
+        slots = {(slot.day, slot.meal_number): s for s, slot in enumerate(data.slots)}
+        index_of = {id(r): i for i, r in enumerate(recipes)}
+        pins = {
+            slots[(m.day, m.meal_number)]: index_of[id(m.recipe)]
+            for m in locked
+            if (m.day, m.meal_number) in slots and id(m.recipe) in index_of
+        }
+        data = replace(data, pinned=pins)
+        within_margin = True
+        # CP-SAT runs for up to SOLVE_SECONDS; keep it off the event loop.
+        result = await asyncio.to_thread(self.solve, data)
+        if result is None:
+            within_margin = False
+            result = await asyncio.to_thread(self.solve, _with_cap(data, request.budget_cents))
+        if result is None:
+            feedback.append(
+                f"Even the smallest portions of these dishes cost more than the "
+                f"{dollars(request.budget_cents)} budget. Choose much cheaper ingredients."
+            )
+            return Attempt(feedback=feedback)
+        if not within_margin:
+            feedback.append(
+                f"These dishes only fit the {dollars(request.budget_cents)} budget with no "
+                "buffer for price changes. Choose cheaper ingredients."
+            )
+
+        miss = _goal_miss(result.avg_kcal, request.daily_kcal) + _goal_miss(
+            result.avg_protein_g, request.daily_protein_g
+        )
+        if miss > 0:
+            feedback.append(
+                f"Within budget, portions reach about {result.avg_kcal:.0f} kcal and "
+                f"{result.avg_protein_g:.0f} g protein a day, against goals of "
+                f"{request.daily_kcal} kcal and {request.daily_protein_g} g. Choose cheap dishes "
+                "that get closer (e.g. more protein per dollar)."
+            )
+        candidate = Candidate(
+            recipes=recipes,
+            windows=window_of,
+            kcal=kcal,
+            protein=protein,
+            groceries=groceries,
+            result=result,
+            within_margin=within_margin,
+            goal_miss=miss,
+            missing_dishes=missing,
+            locked_slots=frozenset((data.slots[s].day, data.slots[s].meal_number) for s in pins),
+        )
+        return Attempt(candidate, feedback, fits=not feedback)
+
+    async def _problem(
+        self,
+        recipes: list[DraftRecipe],
+        window_of: list[int],
+        kcal: list[int],
+        protein: list[int],
+        request: PlanRequest,
+        windows: list[CookWindow],
+        analysis: RequestAnalysis,
+    ) -> tuple[SolverInput, list[GroceryLine]]:
+        """Price the dishes' groceries and set up the solver, capped at the budget's margin."""
         store_packages = await self._store_packages(recipes, analysis)
         groceries = self._groceries(recipes, analysis, store_packages)
         index = {g.key: g for g in groceries}
@@ -363,55 +502,7 @@ class PlanGenerator:
             daily_protein_g=request.daily_protein_g,
             budget_cap_cents=math.floor(request.budget_cents * self.settings.budget_safety_margin),
         )
-        slots = {(slot.day, slot.meal_number): s for s, slot in enumerate(data.slots)}
-        index_of = {id(r): i for i, r in enumerate(recipes)}
-        pins = {
-            slots[(m.day, m.meal_number)]: index_of[id(m.recipe)]
-            for m in locked
-            if (m.day, m.meal_number) in slots and id(m.recipe) in index_of
-        }
-        data = replace(data, pinned=pins)
-        within_margin = True
-        # CP-SAT runs for up to SOLVE_SECONDS; keep it off the event loop.
-        result = await asyncio.to_thread(self.solve, data)
-        if result is None:
-            within_margin = False
-            result = await asyncio.to_thread(self.solve, _with_cap(data, request.budget_cents))
-        if result is None:
-            feedback.append(
-                f"Even the smallest portions of these dishes cost more than the "
-                f"{_dollars(request.budget_cents)} budget. Choose much cheaper ingredients."
-            )
-            return Attempt(feedback=feedback)
-        if not within_margin:
-            feedback.append(
-                f"These dishes only fit the {_dollars(request.budget_cents)} budget with no "
-                "buffer for price changes. Choose cheaper ingredients."
-            )
-
-        miss = _goal_miss(result.avg_kcal, request.daily_kcal) + _goal_miss(
-            result.avg_protein_g, request.daily_protein_g
-        )
-        if miss > 0:
-            feedback.append(
-                f"Within budget, portions reach about {result.avg_kcal:.0f} kcal and "
-                f"{result.avg_protein_g:.0f} g protein a day, against goals of "
-                f"{request.daily_kcal} kcal and {request.daily_protein_g} g. Choose cheap dishes "
-                "that get closer (e.g. more protein per dollar)."
-            )
-        candidate = Candidate(
-            recipes=recipes,
-            windows=window_of,
-            kcal=kcal,
-            protein=protein,
-            groceries=groceries,
-            result=result,
-            within_margin=within_margin,
-            goal_miss=miss,
-            missing_dishes=missing,
-            locked_slots=frozenset((data.slots[s].day, data.slots[s].meal_number) for s in pins),
-        )
-        return Attempt(candidate, feedback, fits=not feedback)
+        return data, groceries
 
     async def _nutrition(self, recipes: list[DraftRecipe]) -> tuple[list[int], list[int]]:
         kcal, protein = [], []
@@ -541,7 +632,7 @@ class PlanGenerator:
 
     @staticmethod
     def _notes(best: Candidate, request: PlanRequest) -> list[str]:
-        budget = _dollars(request.budget_cents)
+        budget = dollars(request.budget_cents)
         notes = []
         if _goal_miss(best.result.avg_protein_g, request.daily_protein_g) > 0:
             notes.append(
@@ -555,7 +646,7 @@ class PlanGenerator:
             )
         if not best.within_margin:
             notes.append(
-                f"This plan uses {_dollars(best.result.total_cents)} of {budget}, with less "
+                f"This plan uses {dollars(best.result.total_cents)} of {budget}, with less "
                 "room than usual for price changes."
             )
         if best.missing_dishes:
@@ -593,7 +684,7 @@ def _with_cap(data: SolverInput, cap: int) -> SolverInput:
     return replace(data, budget_cap_cents=cap)
 
 
-def _fill_plan(plan: MealPlan, best: Candidate, notes: list[str]) -> None:
+def fill_plan(plan: MealPlan, best: Candidate, notes: list[str]) -> None:
     result = best.result
     recipes = [
         Recipe(
@@ -697,7 +788,7 @@ async def _latest_prices(
     return latest
 
 
-async def _receipt_prices(
+async def plan_receipt_prices(
     session: AsyncSession, user_id: uuid.UUID, request: PlanRequest
 ) -> tuple[dict[str, ReceiptPrice], list[ReceiptPrice]]:
     """The receipt prices a plan uses, and the ones that say how its store compares with BLS.
@@ -762,7 +853,7 @@ async def generate_plan(
         # the try, a failed read marks the plan failed too.
         async with asyncio.timeout(generator.settings.plan_deadline_seconds):
             locked, unkeepable = await _locked_meals(repo, plan)
-            receipts, store_samples = await _receipt_prices(session, user_id, request)
+            receipts, store_samples = await plan_receipt_prices(session, user_id, request)
             latest_prices = await _latest_prices(session, generator, plan_id)
             best, notes = await generator.generate(
                 request,
@@ -800,7 +891,9 @@ async def generate_plan(
         plan.status = PlanStatus.FAILED
         plan.error = error
     else:
-        _fill_plan(plan, best, notes or [])
+        fill_plan(plan, best, notes or [])
+        if generator.analysis is not None:
+            plan.analysis = generator.analysis.model_dump(mode="json")
     await session.commit()
     logger.info(
         "plan %s %s; claude tokens in=%s out=%s",

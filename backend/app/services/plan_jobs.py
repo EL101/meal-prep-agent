@@ -20,7 +20,7 @@ from app.services.nutrition import NoNutritionSource, NutritionSource, UsdaNutri
 from app.services.photo_storage import SupabasePhotoStorage
 from app.services.plan_generation import PlanGenerator, run_plan_job
 from app.services.price_refresh import refresh_if_stale
-from app.services.recipe_ai import ClaudeRecipeDrafter
+from app.services.recipe_ai import ClaudeRecipeDrafter, PlanGenerationError
 from app.services.scan import run_scan_job
 
 logger = logging.getLogger(__name__)
@@ -48,6 +48,26 @@ def build_generator(settings: Settings, nutrition: NutritionSource) -> PlanGener
         settings,
         refresh_prices=lambda session: refresh_if_stale(session, settings.bls_api_key),
         kroger=kroger_client(settings),
+    )
+
+
+class _NoDrafter:
+    """The drafter for swaps, which price and solve with no Claude call."""
+
+    input_tokens = 0
+    output_tokens = 0
+
+    async def analyze(self, *args, **kwargs):
+        raise PlanGenerationError("Swaps don't call Claude.")
+
+    async def draft(self, *args, **kwargs):
+        raise PlanGenerationError("Swaps don't call Claude.")
+
+
+def build_pricer(settings: Settings) -> PlanGenerator:
+    """A generator that only re-prices and re-solves chosen dishes (`PlanGenerator.reprice`)."""
+    return PlanGenerator(
+        _NoDrafter(), NoNutritionSource(), settings, kroger=kroger_client(settings)
     )
 
 

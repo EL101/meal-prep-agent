@@ -37,6 +37,7 @@ export default function RootLayout() {
         <Stack.Protected guard={signedIn} redirectTo="/sign-in">
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="recipe/[id]" />
+          <Stack.Screen name="swap/[mealId]" options={{ presentation: 'modal' }} />
           <Stack.Screen name="plan" />
         </Stack.Protected>
         <Stack.Protected guard={!signedIn} redirectTo="/">

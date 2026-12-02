@@ -43,6 +43,10 @@ class MealPlan(Base):
         ForeignKey("meal_plans.id", ondelete="SET NULL")
     )
     error: Mapped[str | None] = mapped_column(Text)
+    # What Claude read from the request (a RequestAnalysis): never-include tags expanded into
+    # the ingredients they cover, whether staples are on hand, and kitchen item weights. Kept
+    # so a swap can check and price a dish without asking Claude again. None on older plans.
+    analysis: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     # Shown with a ready plan, e.g. a goal the budget couldn't reach.
     notes: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     # Claude usage for the generation job, summed over every call and retry.

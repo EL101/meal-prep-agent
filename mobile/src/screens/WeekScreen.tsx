@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { LockIcon, RefreshIcon, SnowflakeIcon, UnlockIcon } from '../components/Icons';
+import { LockIcon, RefreshIcon, SnowflakeIcon, SwapIcon, UnlockIcon } from '../components/Icons';
 import { type Plan, type PlannedMeal, type Quota, type Recipe } from '../lib/plans';
 import { formatNumber } from '../plan/draft';
 import { useCurrentPlan } from '../plan/useCurrentPlan';
@@ -84,7 +84,7 @@ export default function WeekScreen({ plan }: { plan: Plan }) {
 
       <View style={styles.hint}>
         <LockIcon size={14} color={colors.link} />
-        <Text style={styles.hintText}>Locked meals stay put when the plan changes.</Text>
+        <Text style={styles.hintText}>Locked meals stay put when you swap another meal or re-plan.</Text>
       </View>
     </ScrollView>
   );
@@ -133,6 +133,17 @@ function MealRow({
             <Text style={styles.freezeText}>From the freezer</Text>
           </View>
         ) : null}
+      </Pressable>
+      <Pressable
+        onPress={() => router.push({ pathname: '/swap/[mealId]', params: { mealId: meal.id } })}
+        disabled={meal.locked}
+        style={({ pressed }) => [styles.lockButton, pressed && styles.pressed, meal.locked && styles.swapOff]}
+        accessibilityRole="button"
+        accessibilityLabel={`Swap ${name}, ${weekdayName(parseDay(meal.date))} meal ${meal.meal_number}`}
+        accessibilityHint={meal.locked ? 'Unlock this meal to swap it' : 'Pick one of your past recipes instead'}
+        accessibilityState={{ disabled: meal.locked }}
+      >
+        <SwapIcon size={20} color={colors.inkMuted} />
       </Pressable>
       <Pressable
         onPress={onToggleLock}
@@ -287,6 +298,7 @@ const styles = StyleSheet.create({
   },
   freezeText: { fontFamily: fonts.semiBold, fontSize: 12, color: colors.orangeTintText },
   lockButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  swapOff: { opacity: 0.35 },
   hint: { marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
   hintText: { flex: 1, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: colors.inkMuted },
 });

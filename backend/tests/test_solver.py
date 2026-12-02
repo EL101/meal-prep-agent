@@ -124,3 +124,11 @@ def test_pinned_slots_keep_their_dish():
 
 def test_a_pin_outside_the_slots_window_has_no_solution():
     assert solve(data(pinned={0: 1})) is None
+
+
+def test_fixed_portions_keep_a_pinned_meal_as_it_is():
+    first = slots()[0]
+    result = solve(data(pinned={0: 0}, fixed_portions={0: 1.75}))
+    assert result is not None
+    meal = next(m for m in result.meals if m.slot == first)
+    assert meal.recipe == 0 and meal.portion == 1.75

@@ -11,7 +11,8 @@ from app.models.user import User
 from app.services.auth import InvalidTokenError, SupabaseTokenVerifier
 from app.services.kroger import KrogerClient, kroger_client
 from app.services.photo_storage import PhotoStorage, StorageError, SupabasePhotoStorage
-from app.services.plan_jobs import PlanJobQueue, plan_job_queue
+from app.services.plan_generation import PlanGenerator
+from app.services.plan_jobs import PlanJobQueue, build_pricer, plan_job_queue
 from app.services.user import get_or_create_user
 
 # Use in routes as `session: SessionDep`, then pass it to a service.
@@ -59,6 +60,14 @@ def get_plan_queue() -> PlanJobQueue:
 
 
 PlanQueueDep = Annotated[PlanJobQueue, Depends(get_plan_queue)]
+
+
+def get_plan_pricer() -> PlanGenerator:
+    return build_pricer(get_settings())
+
+
+# Re-prices a plan after a swap; never calls Claude.
+PlanPricerDep = Annotated[PlanGenerator, Depends(get_plan_pricer)]
 
 
 def get_photo_storage() -> PhotoStorage:
