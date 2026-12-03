@@ -58,6 +58,10 @@ export type RecipeIngredient = {
   grams_per_serving: number;
   /** For the whole batch. */
   grams: number;
+  /** The everyday unit it's shown in ("egg", "cup", "tbsp"), and grams in one. Missing on
+   * plans made before units, which show grams. */
+  unit?: string;
+  grams_per_unit?: number;
 };
 
 export type Recipe = {
@@ -92,6 +96,10 @@ export type GroceryItem = {
   price_cents: number;
   price_source: string;
   in_kitchen: boolean;
+  /** In-kitchen items: quantity is grams, shown in this unit ("" for a plain count). Null on
+   * plans made before display units, which show grams. */
+  display_unit?: string | null;
+  display_grams_per_unit?: number | null;
 };
 
 export type Plan = {

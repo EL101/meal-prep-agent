@@ -277,3 +277,145 @@ async def test_saved_batches_add_up_to_what_the_solver_covered():
     for r, recipe in enumerate(plan.recipes):
         for ing, draft in zip(recipe.ingredients, best.recipes[r].ingredients, strict=True):
             assert ing["grams"] == ing["grams_per_serving"] * best.result.servings[r]
+
+
+async def test_saved_recipes_carry_an_everyday_unit():
+    from app.models.meal_plan import MealPlan
+    from app.services.plan_generation import fill_plan
+
+    best, notes = await generator().generate(request(), SUNDAY)
+    plan = MealPlan()
+    fill_plan(plan, best, notes)
+    by_name = {i["name"]: i for i in plan.recipes[0].ingredients}
+    assert (by_name["white rice"]["unit"], by_name["white rice"]["grams_per_unit"]) == ("cup", 185)
+    assert (by_name["olive oil"]["unit"], by_name["olive oil"]["grams_per_unit"]) == ("tbsp", 14)
+    # A fixed-weight unit uses its real weight.
+    assert by_name["chicken breast"]["grams_per_unit"] == 453.6
+    # No unit from Claude (an older draft): grams.
+    assert (by_name["broccoli"]["unit"], by_name["broccoli"]["grams_per_unit"]) == ("g", 1.0)
+    # Assumed staples are listed in the recipe's unit. Quantity stays in grams for older apps.
+    oil = next(g for g in plan.grocery_items if g.name == "Olive oil")
+    assert oil.in_kitchen and (oil.unit, oil.display_unit) == ("g", "tbsp")
+    assert oil.display_grams_per_unit == 14
+
+
+def kitchen_plan_items(inventory, analysis_inventory, uses):
+    """In-kitchen grocery items for a plan whose bowls use the given kitchen items."""
+    from app.models.meal_plan import MealPlan
+    from app.services.plan_generation import fill_plan
+
+    analysis = RequestAnalysis(
+        restricted_terms=[],
+        dish_count=None,
+        staples_on_hand=True,
+        taste_notes="",
+        inventory=analysis_inventory,
+    )
+
+    def from_kitchen(brief):
+        recipes = bowls_for(brief)
+        for n, r in enumerate(recipes):
+            for index, names in uses.items():
+                # A list alternates between recipes, so several kitchen items share a line.
+                r.ingredients[index].inventory_name = (
+                    names[n % len(names)] if isinstance(names, list) else names
+                )
+        return recipes
+
+    async def run():
+        best, notes = await generator(FakeDrafter([from_kitchen], analysis=analysis)).generate(
+            request(restricted_ingredients=[], inventory=inventory), SUNDAY
+        )
+        plan = MealPlan()
+        fill_plan(plan, best, notes)
+        return best, {g.name: g for g in plan.grocery_items if g.in_kitchen}
+
+    return run()
+
+
+async def test_kitchen_items_are_listed_in_the_users_unit():
+    best, kitchen = await kitchen_plan_items(
+        [
+            {"name": "chicken breast", "quantity": 5, "unit": "lb"},
+            {"name": "white rice", "quantity": 1, "unit": "bag"},
+        ],
+        [
+            InventoryWeight(name="Chicken breast", grams=2268),
+            InventoryWeight(name="White rice", grams=10_000),
+        ],
+        {0: "chicken breast", 1: "white rice"},
+    )
+    chicken, rice = kitchen["Chicken breast"], kitchen["White rice"]
+    used = sum(150 * m.portion for m in best.result.meals)
+    assert (chicken.unit, chicken.quantity) == ("g", round(min(used, 2268)))
+    # 5 lb is 2268 g by the user's count, so a "lb" here is 2268 / 5 g.
+    assert chicken.display_unit == "lb"
+    assert chicken.display_grams_per_unit == pytest.approx(2268 / 5)
+    # The week's rice is well under a quarter of a 10 kg bag: shown in cups, not "¼ bag".
+    assert rice.quantity < 2500
+    assert (rice.display_unit, rice.display_grams_per_unit) == ("cup", 185)
+
+
+async def test_two_kitchen_items_on_one_line_use_the_recipe_unit():
+    _, kitchen = await kitchen_plan_items(
+        [
+            {"name": "chicken breast", "quantity": 2, "unit": "pack"},
+            {"name": "frozen chicken", "quantity": 1, "unit": "bag"},
+        ],
+        [
+            InventoryWeight(name="Chicken breast", grams=2268),
+            InventoryWeight(name="Frozen chicken", grams=1360),
+        ],
+        {0: ["chicken breast", "frozen chicken"]},
+    )
+    # Both items count toward one line, and 2 packs plus 1 bag have no single unit.
+    chicken = kitchen["Chicken breast"]
+    assert chicken.quantity > 0
+    assert (chicken.display_unit, chicken.display_grams_per_unit) == ("lb", 453.6)
+
+
+def test_unusable_units_fall_back_to_grams():
+    from app.services.plan_generation import display_unit
+
+    assert display_unit("egg", 50) == ("egg", 50)
+    assert display_unit("  ", 50) == ("g", 1.0)
+    assert display_unit("cup", 0) == ("g", 1.0)
+    # Fixed weights ignore Claude's number.
+    assert display_unit("g", 100) == ("g", 1.0)
+    assert display_unit("lb", 1) == ("lb", 453.6)
+
+
+def test_old_drafts_without_units_still_load():
+    from app.services.recipe_ai import DraftIngredient
+
+    old = ingredient("eggs", 100).model_dump(mode="json")
+    del old["unit"], old["grams_per_unit"]
+    assert DraftIngredient.model_validate(old).unit == "g"
+
+
+def test_kitchen_weights_the_user_gave_are_exact():
+    from app.schemas.plan import InventoryItem
+    from app.services.plan_generation import kitchen_inventory
+
+    items = kitchen_inventory(
+        [
+            InventoryItem(name="chicken breast", quantity=5, unit="lb"),
+            InventoryItem(name="milk", quantity=1, unit="gal"),
+            InventoryItem(name="eggs", quantity=6),
+            InventoryItem(name="rice", quantity=1, unit="bag"),
+            InventoryItem(name="tofu"),
+        ],
+        [
+            # Claude's guesses, one of them off, and one item it skipped.
+            InventoryWeight(name="Chicken breast", grams=1500),
+            InventoryWeight(name="Eggs", grams=300),
+            InventoryWeight(name="Rice", grams=2000),
+            InventoryWeight(name="Butter", grams=250),
+        ],
+    )
+    grams = {i.name: i.grams for i in items}
+    # lb and gal are converted exactly, counts and bags keep Claude's estimate, and items
+    # with neither (tofu, with no amount and no estimate) or that the user never gave
+    # (butter) are left out.
+    assert grams == {"Chicken breast": 2268, "milk": 3785, "Eggs": 300, "Rice": 2000}
+    assert next(i for i in items if i.name == "Eggs").quantity == 6

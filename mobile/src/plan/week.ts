@@ -1,5 +1,6 @@
 // Pure helpers for the week view (A5), grocery list (A6) and recipe screens. No React here.
 import type { GroceryItem, Plan, PlannedMeal, Recipe } from '../lib/plans';
+import { kitchenAmount } from './units';
 
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -77,13 +78,6 @@ export function dollars(cents: number): string {
   return `${sign}$${whole}${rest === 0 ? '' : `.${String(rest).padStart(2, '0')}`}`;
 }
 
-/** "600 g", or "1.2 kg" from a kilo up. */
-export function grams(g: number): string {
-  const rounded = Math.round(g);
-  if (rounded >= 1000) return `${Math.round(rounded / 100) / 10} kg`;
-  return `${rounded} g`;
-}
-
 // Grocery sections in store-walk order, as the backend names them.
 const CATEGORIES: { key: string; label: string }[] = [
   { key: 'produce', label: 'Produce' },
@@ -110,9 +104,9 @@ export function grocerySections(items: GroceryItem[]): GrocerySection[] {
     .filter((s) => s.items.length > 0);
 }
 
-/** "2 × 1 lb" for packages to buy; "300 g" for what's already in the kitchen. */
+/** "2 × 1 lb" for packages to buy; "6 eggs" or "2 tbsp" for what's already in the kitchen. */
 export function groceryAmount(item: GroceryItem): string {
-  if (item.unit === 'g') return grams(item.quantity);
+  if (item.in_kitchen) return kitchenAmount(item);
   if (item.quantity === 1) return item.unit;
   return `${formatAmount(item.quantity)} × ${item.unit}`;
 }

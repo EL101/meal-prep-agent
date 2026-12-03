@@ -5,7 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronLeftIcon, ClockIcon, SnowflakeIcon } from '../components/Icons';
 import type { Plan, Recipe } from '../lib/plans';
 import { formatNumber } from '../plan/draft';
-import { grams, monthDay, parseDay, weekdayName } from '../plan/week';
+import { ingredientAmount } from '../plan/units';
+import { monthDay, parseDay, weekdayName } from '../plan/week';
 import { colors, fonts } from '../theme';
 import { weekStyles } from './WeekScreen';
 
@@ -62,7 +63,7 @@ export default function RecipeScreen({ plan, recipe }: { plan: Plan; recipe: Rec
               {i > 0 ? <View style={weekStyles.hr} /> : null}
               <View style={styles.ingredient}>
                 <Text style={styles.ingredientName}>{capitalize(ing.name)}</Text>
-                <Text style={styles.muted}>{grams(ing.grams)}</Text>
+                <Text style={styles.muted}>{ingredientAmount(ing)}</Text>
               </View>
             </View>
           ))}

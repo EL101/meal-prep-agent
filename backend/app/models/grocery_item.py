@@ -47,5 +47,10 @@ class GroceryItem(Base):
     price_cents: Mapped[int] = mapped_column(Integer)
     price_source: Mapped[str] = mapped_column(String(16))
     in_kitchen: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Items already in the kitchen: quantity stays in grams (unit "g"), and the app shows it as
+    # quantity / display_grams_per_unit in this unit ("6 eggs", "2 tbsp"). "" means a count with
+    # no unit. Null on lines bought by the package and on plans made before display units.
+    display_unit: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    display_grams_per_unit: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     plan: Mapped["MealPlan"] = relationship(back_populates="grocery_items")
