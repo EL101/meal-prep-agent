@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Muscle Mom",
+    "name": "Preppy Plate",
     "slug": "mobile",
     "scheme": "musclemom",
     "version": "1.0.0",
@@ -31,8 +31,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Muscle Mom reads your grocery receipts and fridge photos to plan meals with what you already have.",
-          "cameraPermission": "Muscle Mom uses the camera to photograph your grocery receipts and fridge.",
+          "photosPermission": "Preppy Plate reads your grocery receipts and fridge photos to plan meals with what you already have.",
+          "cameraPermission": "Preppy Plate uses the camera to photograph your grocery receipts and fridge.",
           "microphonePermission": false
         }
       ]

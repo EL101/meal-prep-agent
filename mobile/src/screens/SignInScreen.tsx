@@ -58,10 +58,10 @@ export default function SignInScreen({
       <Image
         source={mascot}
         style={{ width: mascotSize, height: mascotSize }}
-        accessibilityLabel="Muscle Mom flexing in a striped apron"
+        accessibilityLabel="The Preppy Plate mascot, a mom flexing in a striped apron"
       />
       <Text style={styles.title} accessibilityRole="header">
-        Muscle Mom
+        Preppy Plate
       </Text>
       <Text style={styles.tagline}>
         A week of high-protein meals, planned around your budget and what's in your fridge.

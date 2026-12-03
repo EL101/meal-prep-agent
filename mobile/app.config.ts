@@ -13,5 +13,5 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       { iosUrlScheme: `com.googleusercontent.apps.${prefix}` },
     ]);
   }
-  return { ...config, name: config.name ?? 'Muscle Mom', slug: config.slug ?? 'mobile', plugins };
+  return { ...config, name: config.name ?? 'Preppy Plate', slug: config.slug ?? 'mobile', plugins };
 };

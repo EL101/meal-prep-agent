@@ -1,4 +1,4 @@
-// Muscle Mom colors and type: tomato red, orange and warm cream, set in DM Sans.
+// Preppy Plate colors and type: tomato red, orange and warm cream, set in DM Sans.
 
 export const colors = {
   cream: '#FCF3E4',

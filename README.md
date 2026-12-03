@@ -1,4 +1,4 @@
-Muscle Mom is a mobile app that turns fridge photos, receipts, budgets, and calorie/protein goals into priced weekly meal-prep plans
+Preppy Plate is a mobile app that turns fridge photos, receipts, budgets, and calorie/protein goals into priced weekly meal-prep plans
 
 ## Screenshots
 <img src="docs/plan_step_1.PNG" alt="Plan Step 1" width="190"> <img src="docs/plan_step_2.PNG" alt="Plan Step 2" width="190"> <img src="docs/plan_step_3.PNG" alt="Plan Step 3" width="190"> <img src="docs/plan_step_4.PNG" alt="Plan Step 4" width="190">

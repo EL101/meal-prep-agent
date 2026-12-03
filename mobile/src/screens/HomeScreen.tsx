@@ -24,7 +24,7 @@ export default function HomeScreen(props: Props) {
       {props.kind === 'error' ? (
         <>
           <Text style={styles.title} accessibilityRole="header">
-            Couldn’t reach Muscle Mom
+            Couldn’t reach Preppy Plate
           </Text>
           <Text style={styles.subtitle}>{props.message}</Text>
           <Pressable onPress={props.onRetry} style={styles.retry} accessibilityRole="button">
