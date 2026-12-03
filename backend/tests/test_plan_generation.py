@@ -419,3 +419,20 @@ def test_kitchen_weights_the_user_gave_are_exact():
     # (butter) are left out.
     assert grams == {"Chicken breast": 2268, "milk": 3785, "Eggs": 300, "Rice": 2000}
     assert next(i for i in items if i.name == "Eggs").quantity == 6
+
+
+async def test_usda_measures_replace_claudes_estimates():
+    from app.models.meal_plan import MealPlan
+    from app.services.measures import Portion
+    from app.services.plan_generation import fill_plan
+
+    nutrition = FakeNutrition(portions={"white rice": (Portion("cup", "cup", 190.0),)})
+    best, notes = await generator(nutrition=nutrition).generate(request(), SUNDAY)
+    plan = MealPlan()
+    fill_plan(plan, best, notes)
+    by_name = {i["name"]: i for i in plan.recipes[0].ingredients}
+    # USDA's cup of rice; oil has no USDA measure here, so Claude's tbsp stays.
+    assert by_name["white rice"]["grams_per_unit"] == 190.0
+    assert by_name["olive oil"]["grams_per_unit"] == 14
+    # The saved draft keeps USDA's value for swaps and re-plans.
+    assert plan.recipes[0].draft["ingredients"][1]["grams_per_unit"] == 190.0

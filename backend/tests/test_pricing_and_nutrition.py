@@ -134,10 +134,17 @@ class FakeMatcher:
         )
 
 
+def offline_usda() -> UsdaNutrition:
+    """USDA with no network: every request fails."""
+    return UsdaNutrition(
+        "key", httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(503)))
+    )
+
+
 @pytest.mark.anyio
 async def test_matched_nutrition_caches_matches_but_not_failures():
     steak = FdcFood(7, "Beef, strip loin, raw", Nutrients(180, 22))
-    usda = UsdaNutrition("key")
+    usda = offline_usda()
     matcher = FakeMatcher({"ny strip steak": steak})
     source = MatchedNutrition(usda, matcher)
     found = await source.lookup_many(["NY strip steak", "Mystery", "ny  strip steak"], timeout=5)
@@ -164,7 +171,7 @@ async def test_matched_nutrition_caches_matches_but_not_failures():
 @pytest.mark.anyio
 async def test_matched_nutrition_without_time_left_uses_only_the_cache():
     matcher = FakeMatcher({})
-    source = MatchedNutrition(UsdaNutrition("key"), matcher)
+    source = MatchedNutrition(offline_usda(), matcher)
     assert (await source.lookup_many(["garlic"], timeout=0)).values == {"garlic": None}
     assert matcher.calls == []
 

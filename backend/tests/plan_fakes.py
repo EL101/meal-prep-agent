@@ -130,12 +130,16 @@ class FakeDrafter:
 
 
 class FakeNutrition:
-    def __init__(self, table: dict[str, Nutrients] | None = None) -> None:
+    def __init__(self, table: dict[str, Nutrients] | None = None, portions=None) -> None:
         self.table = table or {}
+        self.portions = portions or {}
         self.lookups: list[str] = []
         self.timeouts: list[float] = []
 
     async def lookup_many(self, names, timeout) -> NutritionLookup:
         self.lookups.extend(names)
         self.timeouts.append(timeout)
-        return NutritionLookup({n: self.table.get(n) for n in names})
+        return NutritionLookup(
+            {n: self.table.get(n) for n in names},
+            portions={n: self.portions[n] for n in names if n in self.portions},
+        )

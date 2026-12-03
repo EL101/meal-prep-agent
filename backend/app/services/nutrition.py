@@ -12,9 +12,16 @@ from typing import Protocol
 
 import httpx
 
+from app.services.measures import Portion, parse_portions
+
 logger = logging.getLogger(__name__)
 
 FDC_SEARCH_URL = "https://api.nal.usda.gov/fdc/v1/foods/search"
+FDC_FOODS_URL = "https://api.nal.usda.gov/fdc/v1/foods"
+# Foods per FDC_FOODS_URL request (the API's limit).
+FOODS_PER_REQUEST = 20
+# Seconds for reading household measures after matching, on top of the match time.
+PORTION_SECONDS = 10.0
 # FoodData Central nutrient ids. Foundation foods often report energy only as Atwater
 # factors (2047, 2048) rather than 1008.
 _ENERGY_IDS = (1008, 2048, 2047)
@@ -49,6 +56,8 @@ class NutritionLookup:
     lookup used."""
 
     values: dict[str, Nutrients | None] = field(default_factory=dict)
+    # Household measures of each matched food ("1 cup" = 185 g), by `nutrient_key`.
+    portions: dict[str, tuple[Portion, ...]] = field(default_factory=dict)
     input_tokens: int = 0
     output_tokens: int = 0
 
@@ -111,6 +120,31 @@ class UsdaNutrition:
         self._api_key = api_key
         self._client = client or httpx.AsyncClient(timeout=10)
         self._cache: dict[str, list[FdcFood]] = {}
+        self._portions: dict[int, tuple[Portion, ...]] = {}
+
+    async def portions(self, fdc_ids: Sequence[int]) -> dict[int, tuple[Portion, ...]]:
+        """Household measures of each food, cached by id. Ids USDA couldn't return are left
+        out, so a later call tries them again."""
+        new = [i for i in dict.fromkeys(fdc_ids) if i not in self._portions]
+        for start in range(0, len(new), FOODS_PER_REQUEST):
+            batch = new[start : start + FOODS_PER_REQUEST]
+            try:
+                resp = await self._client.get(
+                    FDC_FOODS_URL,
+                    params={"fdcIds": ",".join(map(str, batch)), "format": "full"},
+                    headers={"X-Api-Key": self._api_key},
+                )
+                resp.raise_for_status()
+                foods = resp.json()
+            except (httpx.HTTPError, ValueError) as e:
+                logger.warning(
+                    "USDA portions failed for %d foods: %s", len(batch), type(e).__name__
+                )
+                continue
+            for food in foods if isinstance(foods, list) else []:
+                if isinstance(food, dict) and isinstance(food.get("fdcId"), int):
+                    self._portions[food["fdcId"]] = parse_portions(food)
+        return {i: self._portions[i] for i in fdc_ids if i in self._portions}
 
     async def search(self, query: str) -> list[FdcFood] | None:
         """The top results with calories and protein, [] when none match, None if USDA fails."""
@@ -178,6 +212,8 @@ class MatchedNutrition:
         self._usda = usda
         self._matcher = matcher
         self._cache: dict[str, Nutrients | None] = {}
+        # The matched USDA entry of each ingredient, for its household measures.
+        self._fdc_ids: dict[str, int] = {}
 
     async def lookup_many(self, names: Sequence[str], timeout: float) -> NutritionLookup:
         keys = list(dict.fromkeys(nutrient_key(n) for n in names if n.strip()))
@@ -199,10 +235,26 @@ class MatchedNutrition:
                     # after every search worked, so an outage doesn't stick for the worker's life.
                     if food is not None or (result.complete and key in result.foods):
                         self._cache[key] = food.nutrients if food else None
+                    if food is not None:
+                        self._fdc_ids[key] = food.fdc_id
                     logger.info(
                         "USDA match %r -> %s",
                         key,
                         f"{food.fdc_id} {food.description}" if food else None,
                     )
         lookup.values = {k: self._cache.get(k) for k in keys}
+        lookup.portions = await self._measures(keys)
         return lookup
+
+    async def _measures(self, keys: list[str]) -> dict[str, tuple[Portion, ...]]:
+        ids = {k: self._fdc_ids[k] for k in keys if k in self._fdc_ids}
+        if not ids:
+            return {}
+        try:
+            async with asyncio.timeout(PORTION_SECONDS):
+                found = await self._usda.portions(list(ids.values()))
+        except TimeoutError:
+            # Claude's estimates of the measures cover the plan.
+            logger.warning("USDA portions timed out for %d foods", len(ids))
+            return {}
+        return {k: found[i] for k, i in ids.items() if i in found}
