@@ -3,7 +3,7 @@ Preppy Plate is a mobile app that turns fridge photos, receipts, budgets, and ca
 ## Screenshots
 <img src="docs/plan_step_1.PNG" alt="Plan Step 1" width="190"> <img src="docs/plan_step_2.PNG" alt="Plan Step 2" width="190"> <img src="docs/plan_step_3.PNG" alt="Plan Step 3" width="190"> <img src="docs/plan_step_4.PNG" alt="Plan Step 4" width="190">
 <br>
-<img src="docs/meal_plan_page.PNG" alt="Meal Plan Page" width="190"> <img src="docs/recipe_page.png" alt="Recipe Page" width="190"> <img src="docs/groceries_page.PNG" alt="Groceries Page" width="190">
+<img src="docs/meal_plan_page.PNG" alt="Meal Plan Page" width="190"> <img src="docs/recipe_page.PNG" alt="Recipe Page" width="190"> <img src="docs/groceries_page.PNG" alt="Groceries Page" width="190">
 
 Generate meal prep plans based on:
 - A picture of your fridge, grocery receipt (most accurate), and/or pantry
