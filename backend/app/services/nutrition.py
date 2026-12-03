@@ -6,15 +6,23 @@ has no match, no API key is set, or the match is far from the estimate (see `agr
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
 import httpx
 
+from app.services.measures import Portion, parse_portions
+
 logger = logging.getLogger(__name__)
 
 FDC_SEARCH_URL = "https://api.nal.usda.gov/fdc/v1/foods/search"
+FDC_FOODS_URL = "https://api.nal.usda.gov/fdc/v1/foods"
+# Foods per FDC_FOODS_URL request (the API's limit).
+FOODS_PER_REQUEST = 20
+# Seconds for reading household measures after matching, on top of the match time.
+PORTION_SECONDS = 10.0
 # FoodData Central nutrient ids. Foundation foods often report energy only as Atwater
 # factors (2047, 2048) rather than 1008.
 _ENERGY_IDS = (1008, 2048, 2047)
@@ -49,6 +57,8 @@ class NutritionLookup:
     lookup used."""
 
     values: dict[str, Nutrients | None] = field(default_factory=dict)
+    # Household measures of each matched food ("1 cup" = 185 g), by `nutrient_key`.
+    portions: dict[str, tuple[Portion, ...]] = field(default_factory=dict)
     input_tokens: int = 0
     output_tokens: int = 0
 
@@ -64,6 +74,33 @@ class NoNutritionSource:
 
     async def lookup_many(self, names: Sequence[str], timeout: float) -> NutritionLookup:
         return NutritionLookup()
+
+
+# Words that make another entry a different food for measuring: a cup of garlic powder isn't a
+# cup of garlic.
+_OTHER_FORMS = {
+    "imitation",
+    "powder",
+    "dried",
+    "dehydrated",
+    "cooked",
+    "boiled",
+    "baked",
+    "roasted",
+    "fried",
+    "canned",
+    "frozen",
+    "juice",
+    "flour",
+    "mashed",
+    "drained",
+    "condensed",
+    "soup",
+}
+
+
+def _description_words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z]+", text.lower()))
 
 
 def parse_fdc_food(food: dict) -> Nutrients | None:
@@ -111,6 +148,52 @@ class UsdaNutrition:
         self._api_key = api_key
         self._client = client or httpx.AsyncClient(timeout=10)
         self._cache: dict[str, list[FdcFood]] = {}
+        self._portions: dict[int, tuple[Portion, ...]] = {}
+
+    async def portions(self, fdc_ids: Sequence[int]) -> dict[int, tuple[Portion, ...]]:
+        """Household measures of each food, cached by id. Ids USDA couldn't return are left
+        out, so a later call tries them again."""
+        new = [i for i in dict.fromkeys(fdc_ids) if i not in self._portions]
+        for start in range(0, len(new), FOODS_PER_REQUEST):
+            batch = new[start : start + FOODS_PER_REQUEST]
+            try:
+                resp = await self._client.get(
+                    FDC_FOODS_URL,
+                    params={"fdcIds": ",".join(map(str, batch)), "format": "full"},
+                    headers={"X-Api-Key": self._api_key},
+                )
+                resp.raise_for_status()
+                foods = resp.json()
+            except (httpx.HTTPError, ValueError) as e:
+                logger.warning(
+                    "USDA portions failed for %d foods: %s", len(batch), type(e).__name__
+                )
+                continue
+            for food in foods if isinstance(foods, list) else []:
+                if isinstance(food, dict) and isinstance(food.get("fdcId"), int):
+                    self._portions[food["fdcId"]] = parse_portions(food)
+        return {i: self._portions[i] for i in fdc_ids if i in self._portions}
+
+    async def similar_portions(self, food: FdcFood) -> tuple[Portion, ...]:
+        """Measures from another entry for the same food, or () when none has any.
+
+        The other entry's description has every word of this one's and at most two more, none
+        of them a different form of the food: "Garlic, raw" in Foundation and in SR Legacy;
+        "Rice, white, long grain, unenriched, raw" and "Rice, white, long-grain, regular, raw,
+        unenriched". Not "Cheese, cheddar" and "Cheese, american cheddar, imitation".
+        """
+        want = _description_words(food.description)
+        extra = {
+            f.fdc_id: _description_words(f.description) - want
+            for f in await self.search(food.description) or []
+            if f.fdc_id != food.fdc_id and want <= _description_words(f.description)
+        }
+        others = sorted(
+            (i for i, words in extra.items() if len(words) <= 2 and not words & _OTHER_FORMS),
+            key=lambda i: len(extra[i]),
+        )
+        found = await self.portions(others)
+        return next((found[i] for i in others if found.get(i)), ())
 
     async def search(self, query: str) -> list[FdcFood] | None:
         """The top results with calories and protein, [] when none match, None if USDA fails."""
@@ -178,6 +261,8 @@ class MatchedNutrition:
         self._usda = usda
         self._matcher = matcher
         self._cache: dict[str, Nutrients | None] = {}
+        # The matched USDA entry of each ingredient, for its household measures.
+        self._foods: dict[str, FdcFood] = {}
 
     async def lookup_many(self, names: Sequence[str], timeout: float) -> NutritionLookup:
         keys = list(dict.fromkeys(nutrient_key(n) for n in names if n.strip()))
@@ -199,10 +284,36 @@ class MatchedNutrition:
                     # after every search worked, so an outage doesn't stick for the worker's life.
                     if food is not None or (result.complete and key in result.foods):
                         self._cache[key] = food.nutrients if food else None
+                    if food is not None:
+                        self._foods[key] = food
                     logger.info(
                         "USDA match %r -> %s",
                         key,
                         f"{food.fdc_id} {food.description}" if food else None,
                     )
         lookup.values = {k: self._cache.get(k) for k in keys}
+        lookup.portions = await self._measures(keys)
         return lookup
+
+    async def _measures(self, keys: list[str]) -> dict[str, tuple[Portion, ...]]:
+        foods = {k: self._foods[k] for k in keys if k in self._foods}
+        measures: dict[str, tuple[Portion, ...]] = {}
+        if not foods:
+            return measures
+        try:
+            async with asyncio.timeout(PORTION_SECONDS):
+                found = await self._usda.portions([f.fdc_id for f in foods.values()])
+                measures |= {k: found[f.fdc_id] for k, f in foods.items() if found.get(f.fdc_id)}
+                # Foundation entries often list only a serving size. The SR Legacy entry for
+                # the same food usually has its cups and spoons.
+                for key, food in foods.items():
+                    if (
+                        key not in measures
+                        and food.fdc_id in found
+                        and (portions := await self._usda.similar_portions(food))
+                    ):
+                        measures[key] = portions
+        except TimeoutError:
+            # Claude's estimates of the rest cover the plan.
+            logger.warning("USDA portions timed out for %d foods", len(foods))
+        return measures

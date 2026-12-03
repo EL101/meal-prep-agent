@@ -1,0 +1,543 @@
+[
+ {
+  "fdcId": 2512381,
+  "description": "Rice, white, long grain, unenriched, raw",
+  "dataType": "Foundation",
+  "foodPortions": [
+   {
+    "amount": 1.0,
+    "modifier": null,
+    "portionDescription": null,
+    "gramWeight": 45.0,
+    "measureUnit": {
+     "name": "RACC"
+    }
+   }
+  ]
+ },
+ {
+  "fdcId": 169756,
+  "description": "Rice, white, long-grain, regular, raw, unenriched",
+  "dataType": "SR Legacy",
+  "foodPortions": [
+   {
+    "amount": 1.0,
+    "modifier": "cup",
+    "portionDescription": null,
+    "gramWeight": 185.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   }
+  ]
+ },
+ {
+  "fdcId": 171287,
+  "description": "Egg, whole, raw, fresh",
+  "dataType": "SR Legacy",
+  "foodPortions": [
+   {
+    "amount": 1.0,
+    "modifier": "cup (4.86 large eggs)",
+    "portionDescription": null,
+    "gramWeight": 243.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "medium",
+    "portionDescription": null,
+    "gramWeight": 44.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "extra large",
+    "portionDescription": null,
+    "gramWeight": 56.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "small",
+    "portionDescription": null,
+    "gramWeight": 38.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "jumbo",
+    "portionDescription": null,
+    "gramWeight": 63.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "large",
+    "portionDescription": null,
+    "gramWeight": 50.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   }
+  ]
+ },
+ {
+  "fdcId": 167737,
+  "description": "Oil, corn, peanut, and olive",
+  "dataType": "SR Legacy",
+  "foodPortions": [
+   {
+    "amount": 1.0,
+    "modifier": "teaspoon",
+    "portionDescription": null,
+    "gramWeight": 4.5,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "tablespoon",
+    "portionDescription": null,
+    "gramWeight": 14.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   }
+  ]
+ },
+ {
+  "fdcId": 748608,
+  "description": "Oil, olive, extra virgin",
+  "dataType": "Foundation",
+  "foodPortions": [
+   {
+    "amount": 100.0,
+    "modifier": "",
+    "portionDescription": null,
+    "gramWeight": 90.7,
+    "measureUnit": {
+     "name": "milliliter"
+    }
+   }
+  ]
+ },
+ {
+  "fdcId": 169230,
+  "description": "Garlic, raw",
+  "dataType": "SR Legacy",
+  "foodPortions": [
+   {
+    "amount": 1.0,
+    "modifier": "tsp",
+    "portionDescription": null,
+    "gramWeight": 2.8,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "clove",
+    "portionDescription": null,
+    "gramWeight": 3.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 3.0,
+    "modifier": "cloves",
+    "portionDescription": null,
+    "gramWeight": 9.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "cup",
+    "portionDescription": null,
+    "gramWeight": 136.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   }
+  ]
+ },
+ {
+  "fdcId": 170379,
+  "description": "Broccoli, raw",
+  "dataType": "SR Legacy",
+  "foodPortions": [
+   {
+    "amount": 1.0,
+    "modifier": "bunch",
+    "portionDescription": null,
+    "gramWeight": 608.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 0.5,
+    "modifier": "cup, chopped or diced",
+    "portionDescription": null,
+    "gramWeight": 44.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "stalk",
+    "portionDescription": null,
+    "gramWeight": 151.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "spear (about 5\" long)",
+    "portionDescription": null,
+    "gramWeight": 31.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "NLEA serving",
+    "portionDescription": null,
+    "gramWeight": 148.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "cup chopped",
+    "portionDescription": null,
+    "gramWeight": 91.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   }
+  ]
+ },
+ {
+  "fdcId": 170000,
+  "description": "Onions, raw",
+  "dataType": "SR Legacy",
+  "foodPortions": [
+   {
+    "amount": 1.0,
+    "modifier": "cup, chopped",
+    "portionDescription": null,
+    "gramWeight": 160.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "slice, medium (1/8\" thick)",
+    "portionDescription": null,
+    "gramWeight": 14.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "medium (2-1/2\" dia)",
+    "portionDescription": null,
+    "gramWeight": 110.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "large",
+    "portionDescription": null,
+    "gramWeight": 150.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 10.0,
+    "modifier": "rings",
+    "portionDescription": null,
+    "gramWeight": 60.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "tbsp chopped",
+    "portionDescription": null,
+    "gramWeight": 10.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "cup, sliced",
+    "portionDescription": null,
+    "gramWeight": 115.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "slice, thin",
+    "portionDescription": null,
+    "gramWeight": 9.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "small",
+    "portionDescription": null,
+    "gramWeight": 70.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "slice, large (1/4\" thick)",
+    "portionDescription": null,
+    "gramWeight": 38.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   }
+  ]
+ },
+ {
+  "fdcId": 790577,
+  "description": "Onions, red, raw",
+  "dataType": "Foundation",
+  "foodPortions": [
+   {
+    "amount": 1.0,
+    "modifier": "Edible",
+    "portionDescription": null,
+    "gramWeight": 197.0,
+    "measureUnit": {
+     "name": "Onion"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": null,
+    "portionDescription": null,
+    "gramWeight": 85.0,
+    "measureUnit": {
+     "name": "RACC"
+    }
+   }
+  ]
+ },
+ {
+  "fdcId": 174277,
+  "description": "Soy sauce made from soy and wheat (shoyu)",
+  "dataType": "SR Legacy",
+  "foodPortions": [
+   {
+    "amount": 1.0,
+    "modifier": "individual packet",
+    "portionDescription": null,
+    "gramWeight": 8.9,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "tbsp",
+    "portionDescription": null,
+    "gramWeight": 16.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "tsp",
+    "portionDescription": null,
+    "gramWeight": 5.3,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "cup",
+    "portionDescription": null,
+    "gramWeight": 255.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   }
+  ]
+ },
+ {
+  "fdcId": 328637,
+  "description": "Cheese, cheddar",
+  "dataType": "Foundation",
+  "foodPortions": [
+   {
+    "amount": 1.0,
+    "modifier": null,
+    "portionDescription": null,
+    "gramWeight": 17.0,
+    "measureUnit": {
+     "name": "slice"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": null,
+    "portionDescription": "shredded",
+    "gramWeight": 105.0,
+    "measureUnit": {
+     "name": "cup"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": null,
+    "portionDescription": null,
+    "gramWeight": 30.0,
+    "measureUnit": {
+     "name": "RACC"
+    }
+   }
+  ]
+ },
+ {
+  "fdcId": 173944,
+  "description": "Bananas, raw",
+  "dataType": "SR Legacy",
+  "foodPortions": [
+   {
+    "amount": 1.0,
+    "modifier": "NLEA serving",
+    "portionDescription": null,
+    "gramWeight": 126.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "extra large (9\" or longer)",
+    "portionDescription": null,
+    "gramWeight": 152.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "large (8\" to 8-7/8\" long)",
+    "portionDescription": null,
+    "gramWeight": 136.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "cup, sliced",
+    "portionDescription": null,
+    "gramWeight": 150.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "small (6\" to 6-7/8\" long)",
+    "portionDescription": null,
+    "gramWeight": 101.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "extra small (less than 6\" long)",
+    "portionDescription": null,
+    "gramWeight": 81.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "medium (7\" to 7-7/8\" long)",
+    "portionDescription": null,
+    "gramWeight": 118.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": "cup, mashed",
+    "portionDescription": null,
+    "gramWeight": 225.0,
+    "measureUnit": {
+     "name": "undetermined"
+    }
+   }
+  ]
+ },
+ {
+  "fdcId": 1105073,
+  "description": "Bananas, overripe, raw",
+  "dataType": "Foundation",
+  "foodPortions": [
+   {
+    "amount": 1.0,
+    "modifier": "Peeled",
+    "portionDescription": null,
+    "gramWeight": 110.0,
+    "measureUnit": {
+     "name": "Banana"
+    }
+   },
+   {
+    "amount": 1.0,
+    "modifier": null,
+    "portionDescription": null,
+    "gramWeight": 140.0,
+    "measureUnit": {
+     "name": "RACC"
+    }
+   }
+  ]
+ }
+]

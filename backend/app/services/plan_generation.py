@@ -38,7 +38,8 @@ from app.repositories.inventory_scan import InventoryScanRepository
 from app.repositories.meal_plan import MealPlanRepository
 from app.schemas.plan import InventoryItem, PlanRequest
 from app.services.kroger import KrogerClient, KrogerError, size_grams
-from app.services.nutrition import Nutrients, NutritionSource, agrees, nutrient_key
+from app.services.measures import usda_grams_per_unit
+from app.services.nutrition import Nutrients, NutritionLookup, NutritionSource, agrees, nutrient_key
 from app.services.planning_rules import (
     FRIDGE_DAYS,
     CookWindow,
@@ -543,6 +544,7 @@ class PlanGenerator:
         self.nutrition_input_tokens += lookup.input_tokens
         self.nutrition_output_tokens += lookup.output_tokens
         found = lookup.values
+        _measure(recipes, lookup)
         kcal, protein = [], []
         for recipe in recipes:
             k = p = 0.0
@@ -741,6 +743,25 @@ def _per_100g(ing: DraftIngredient, usda: Nutrients | None) -> Nutrients:
         )
         return estimate
     return usda
+
+
+def _measure(recipes: Sequence[DraftRecipe], lookup: NutritionLookup) -> None:
+    """Set each ingredient's grams per unit from USDA's household measures where USDA has the
+    unit ("1 cup" of rice, "1 large" egg). Claude's estimate stays otherwise, and when the
+    USDA match's nutrition is far from Claude's estimate (likely the wrong food, see `agrees`).
+    """
+    for recipe in recipes:
+        for ing in recipe.ingredients:
+            key = nutrient_key(ing.name)
+            usda = lookup.values.get(key)
+            estimate = Nutrients(ing.est_kcal_per_100g, ing.est_protein_g_per_100g)
+            if usda is None or not agrees(usda, estimate):
+                continue
+            found = usda_grams_per_unit(
+                ing.unit, ing.name, ing.grams_per_unit, lookup.portions.get(key, ())
+            )
+            if found is not None:
+                ing.grams_per_unit = found
 
 
 def serving_grams(ing: DraftIngredient) -> int:
