@@ -391,3 +391,31 @@ def test_old_drafts_without_units_still_load():
     old = ingredient("eggs", 100).model_dump(mode="json")
     del old["unit"], old["grams_per_unit"]
     assert DraftIngredient.model_validate(old).unit == "g"
+
+
+def test_kitchen_weights_the_user_gave_are_exact():
+    from app.schemas.plan import InventoryItem
+    from app.services.plan_generation import kitchen_inventory
+
+    items = kitchen_inventory(
+        [
+            InventoryItem(name="chicken breast", quantity=5, unit="lb"),
+            InventoryItem(name="milk", quantity=1, unit="gal"),
+            InventoryItem(name="eggs", quantity=6),
+            InventoryItem(name="rice", quantity=1, unit="bag"),
+            InventoryItem(name="tofu"),
+        ],
+        [
+            # Claude's guesses, one of them off, and one item it skipped.
+            InventoryWeight(name="Chicken breast", grams=1500),
+            InventoryWeight(name="Eggs", grams=300),
+            InventoryWeight(name="Rice", grams=2000),
+            InventoryWeight(name="Butter", grams=250),
+        ],
+    )
+    grams = {i.name: i.grams for i in items}
+    # lb and gal are converted exactly, counts and bags keep Claude's estimate, and items
+    # with neither (tofu, with no amount and no estimate) or that the user never gave
+    # (butter) are left out.
+    assert grams == {"Chicken breast": 2268, "milk": 3785, "Eggs": 300, "Rice": 2000}
+    assert next(i for i in items if i.name == "Eggs").quantity == 6

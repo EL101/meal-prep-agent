@@ -36,8 +36,8 @@ from app.models.recipe import Recipe
 from app.repositories.grocery_price import GroceryPriceRepository
 from app.repositories.inventory_scan import InventoryScanRepository
 from app.repositories.meal_plan import MealPlanRepository
-from app.schemas.plan import PlanRequest
-from app.services.kroger import KrogerClient, KrogerError
+from app.schemas.plan import InventoryItem, PlanRequest
+from app.services.kroger import KrogerClient, KrogerError, size_grams
 from app.services.nutrition import Nutrients, NutritionSource, agrees, nutrient_key
 from app.services.planning_rules import (
     FRIDGE_DAYS,
@@ -68,6 +68,7 @@ from app.services.recipe_ai import (
     CookSessionBrief,
     DraftIngredient,
     DraftRecipe,
+    InventoryWeight,
     PlanGenerationError,
     RecipeBrief,
     RecipeDrafter,
@@ -234,15 +235,9 @@ class PlanGenerator:
             counts = apply_dish_count(windows, counts, analysis.dish_count, request.meals_per_day)
         # Kept dishes count toward their window's dishes; Claude writes the rest.
         counts = [max(c, len(k)) for c, k in zip(counts, kept, strict=True)]
-        # Only credit what the user said is in their kitchen, whatever Claude returned.
-        given = {" ".join(words(i.name)): i for i in request.inventory}
         analysis = analysis.model_copy(
             update={
-                "inventory": [
-                    i.model_copy(update={"quantity": item.quantity, "unit": item.unit})
-                    for i in analysis.inventory
-                    if (item := given.get(" ".join(words(i.name)))) is not None
-                ],
+                "inventory": kitchen_inventory(request.inventory, analysis.inventory),
                 "restricted_terms": terms,
             }
         )
@@ -751,6 +746,35 @@ def _per_100g(ing: DraftIngredient, usda: Nutrients | None) -> Nutrients:
 def serving_grams(ing: DraftIngredient) -> int:
     """Whole grams in one serving. The solver, nutrition and the saved recipe all use this."""
     return max(1, round(ing.grams_per_serving))
+
+
+def kitchen_inventory(
+    given: Sequence[InventoryItem], estimated: Sequence[InventoryWeight]
+) -> list[InventoryWeight]:
+    """The kitchen items the plan can use, with the amount the user confirmed on A2.
+
+    Only items the user gave are credited, whatever Claude returned. An amount with a weight
+    or volume unit ("5 lb", "1 gal") is converted exactly; Claude's estimate is only used for
+    counts and containers ("6", "1 bag").
+    """
+    by_name = {" ".join(words(i.name)): i for i in estimated}
+    items: list[InventoryWeight] = []
+    for item in given:
+        exact = (
+            size_grams(f"{item.quantity:g} {item.unit}") if item.quantity and item.unit else None
+        )
+        guess = by_name.get(" ".join(words(item.name)))
+        if exact is None and guess is None:
+            continue
+        items.append(
+            InventoryWeight(
+                name=guess.name if guess else item.name,
+                grams=exact if exact is not None else guess.grams,
+                quantity=item.quantity,
+                unit=item.unit,
+            )
+        )
+    return items
 
 
 # Units with a fixed weight. Claude's grams_per_unit for these is ignored.
