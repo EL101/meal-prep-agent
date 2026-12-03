@@ -2,17 +2,17 @@
   "expo": {
     "name": "Preppy Plate",
     "slug": "mobile",
-    "scheme": "musclemom",
+    "scheme": "preppyplate",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.musclemom.app"
+      "bundleIdentifier": "com.preppyplate.app"
     },
     "android": {
-      "package": "com.musclemom.app",
+      "package": "com.preppyplate.app",
       "adaptiveIcon": {
         "backgroundColor": "#FCF3E4",
         "foregroundImage": "./assets/android-icon-foreground.png",

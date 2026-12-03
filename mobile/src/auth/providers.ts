@@ -148,7 +148,7 @@ export async function signInWithGoogle(): Promise<Result> {
 }
 
 // Opens Supabase's Google sign-in page in an in-app browser, which redirects back to the app
-// (exp://… in Expo Go, musclemom://… in a build) with the session tokens in the URL fragment.
+// (exp://… in Expo Go, preppyplate://… in a build) with the session tokens in the URL fragment.
 async function signInWithGoogleInBrowser(): Promise<Result> {
   const supabase = requireSupabase();
   const redirectTo = Linking.createURL('auth/callback');
