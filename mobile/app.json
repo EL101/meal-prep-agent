@@ -1,18 +1,18 @@
 {
   "expo": {
-    "name": "Muscle Mom",
+    "name": "Preppy Plate",
     "slug": "mobile",
-    "scheme": "musclemom",
+    "scheme": "preppyplate",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.musclemom.app"
+      "bundleIdentifier": "com.preppyplate.app"
     },
     "android": {
-      "package": "com.musclemom.app",
+      "package": "com.preppyplate.app",
       "adaptiveIcon": {
         "backgroundColor": "#FCF3E4",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -31,8 +31,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Muscle Mom reads your grocery receipts and fridge photos to plan meals with what you already have.",
-          "cameraPermission": "Muscle Mom uses the camera to photograph your grocery receipts and fridge.",
+          "photosPermission": "Preppy Plate reads your grocery receipts and fridge photos to plan meals with what you already have.",
+          "cameraPermission": "Preppy Plate uses the camera to photograph your grocery receipts and fridge.",
           "microphonePermission": false
         }
       ]
