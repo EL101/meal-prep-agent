@@ -15,7 +15,16 @@ from dataclasses import dataclass
 logger = logging.getLogger(__name__)
 
 # Volumes in teaspoons, so one USDA volume measure covers the others ("cup" gives "tbsp").
-VOLUME_TSP = {"tsp": 1, "tbsp": 3, "fl oz": 6, "cup": 48, "pint": 96, "quart": 192}
+VOLUME_TSP = {
+    "tsp": 1,
+    "tbsp": 3,
+    "fl oz": 6,
+    "cup": 48,
+    "pint": 96,
+    "quart": 192,
+    "ml": 1 / 4.92892,
+    "l": 1000 / 4.92892,
+}
 # Units with a fixed weight never use USDA.
 MASS = {"g", "kg", "oz", "lb", "mg"}
 
@@ -31,12 +40,18 @@ _ALIASES = {
     "pound": "lb",
     "lbs": "lb",
     "gram": "g",
+    "milliliter": "ml",
+    "millilitre": "ml",
+    "liter": "l",
+    "litre": "l",
     "pt": "pint",
     "qt": "quart",
 }
 # Size words USDA uses for one whole item ("1 large", "1 medium"). A count unit that names
 # the food itself ("egg" for eggs, "onion" for onions) matches these.
 _SIZES = {"large", "medium", "small", "extra", "jumbo", "whole", "each", "item", "fruit", "piece"}
+# Serving sizes USDA lists beside the measures ("RACC", "NLEA serving"). Not a measure.
+_SERVINGS = {"racc", "nlea"}
 # USDA's value is used only within this factor of Claude's estimate.
 MAX_RATIO = 3.0
 
@@ -89,6 +104,8 @@ def _portion(text: str, amount: float | None, grams: object) -> Portion | None:
         return None
     fluid = re.match(r"(fl oz|fluid ounces?)\b", head.lower())
     unit = "fl oz" if fluid else unit_key(head.split()[0])
+    if unit in _SERVINGS:
+        return None
     return Portion(unit=unit, text=text, grams=float(grams) / amount)
 
 

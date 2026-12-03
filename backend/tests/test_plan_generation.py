@@ -426,7 +426,9 @@ async def test_usda_measures_replace_claudes_estimates():
     from app.services.measures import Portion
     from app.services.plan_generation import fill_plan
 
-    nutrition = FakeNutrition(portions={"white rice": (Portion("cup", "cup", 190.0),)})
+    nutrition = FakeNutrition(
+        {"white rice": Nutrients(360, 7)}, portions={"white rice": (Portion("cup", "cup", 190.0),)}
+    )
     best, notes = await generator(nutrition=nutrition).generate(request(), SUNDAY)
     plan = MealPlan()
     fill_plan(plan, best, notes)
@@ -436,3 +438,19 @@ async def test_usda_measures_replace_claudes_estimates():
     assert by_name["olive oil"]["grams_per_unit"] == 14
     # The saved draft keeps USDA's value for swaps and re-plans.
     assert plan.recipes[0].draft["ingredients"][1]["grams_per_unit"] == 190.0
+
+
+async def test_usda_measures_of_a_wrong_match_are_ignored():
+    from app.models.meal_plan import MealPlan
+    from app.services.measures import Portion
+    from app.services.plan_generation import fill_plan
+
+    # "White rice" matched to something with far more protein: not rice, so not its cup.
+    nutrition = FakeNutrition(
+        {"white rice": Nutrients(360, 40)}, portions={"white rice": (Portion("cup", "cup", 120.0),)}
+    )
+    best, notes = await generator(nutrition=nutrition).generate(request(), SUNDAY)
+    plan = MealPlan()
+    fill_plan(plan, best, notes)
+    rice = next(i for i in plan.recipes[0].ingredients if i["name"] == "white rice")
+    assert rice["grams_per_unit"] == 185

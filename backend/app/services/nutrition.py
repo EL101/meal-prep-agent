@@ -6,6 +6,7 @@ has no match, no API key is set, or the match is far from the estimate (see `agr
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -73,6 +74,33 @@ class NoNutritionSource:
 
     async def lookup_many(self, names: Sequence[str], timeout: float) -> NutritionLookup:
         return NutritionLookup()
+
+
+# Words that make another entry a different food for measuring: a cup of garlic powder isn't a
+# cup of garlic.
+_OTHER_FORMS = {
+    "imitation",
+    "powder",
+    "dried",
+    "dehydrated",
+    "cooked",
+    "boiled",
+    "baked",
+    "roasted",
+    "fried",
+    "canned",
+    "frozen",
+    "juice",
+    "flour",
+    "mashed",
+    "drained",
+    "condensed",
+    "soup",
+}
+
+
+def _description_words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z]+", text.lower()))
 
 
 def parse_fdc_food(food: dict) -> Nutrients | None:
@@ -146,6 +174,27 @@ class UsdaNutrition:
                     self._portions[food["fdcId"]] = parse_portions(food)
         return {i: self._portions[i] for i in fdc_ids if i in self._portions}
 
+    async def similar_portions(self, food: FdcFood) -> tuple[Portion, ...]:
+        """Measures from another entry for the same food, or () when none has any.
+
+        The other entry's description has every word of this one's and at most two more, none
+        of them a different form of the food: "Garlic, raw" in Foundation and in SR Legacy;
+        "Rice, white, long grain, unenriched, raw" and "Rice, white, long-grain, regular, raw,
+        unenriched". Not "Cheese, cheddar" and "Cheese, american cheddar, imitation".
+        """
+        want = _description_words(food.description)
+        extra = {
+            f.fdc_id: _description_words(f.description) - want
+            for f in await self.search(food.description) or []
+            if f.fdc_id != food.fdc_id and want <= _description_words(f.description)
+        }
+        others = sorted(
+            (i for i, words in extra.items() if len(words) <= 2 and not words & _OTHER_FORMS),
+            key=lambda i: len(extra[i]),
+        )
+        found = await self.portions(others)
+        return next((found[i] for i in others if found.get(i)), ())
+
     async def search(self, query: str) -> list[FdcFood] | None:
         """The top results with calories and protein, [] when none match, None if USDA fails."""
         key = nutrient_key(query)
@@ -213,7 +262,7 @@ class MatchedNutrition:
         self._matcher = matcher
         self._cache: dict[str, Nutrients | None] = {}
         # The matched USDA entry of each ingredient, for its household measures.
-        self._fdc_ids: dict[str, int] = {}
+        self._foods: dict[str, FdcFood] = {}
 
     async def lookup_many(self, names: Sequence[str], timeout: float) -> NutritionLookup:
         keys = list(dict.fromkeys(nutrient_key(n) for n in names if n.strip()))
@@ -236,7 +285,7 @@ class MatchedNutrition:
                     if food is not None or (result.complete and key in result.foods):
                         self._cache[key] = food.nutrients if food else None
                     if food is not None:
-                        self._fdc_ids[key] = food.fdc_id
+                        self._foods[key] = food
                     logger.info(
                         "USDA match %r -> %s",
                         key,
@@ -247,14 +296,24 @@ class MatchedNutrition:
         return lookup
 
     async def _measures(self, keys: list[str]) -> dict[str, tuple[Portion, ...]]:
-        ids = {k: self._fdc_ids[k] for k in keys if k in self._fdc_ids}
-        if not ids:
-            return {}
+        foods = {k: self._foods[k] for k in keys if k in self._foods}
+        measures: dict[str, tuple[Portion, ...]] = {}
+        if not foods:
+            return measures
         try:
             async with asyncio.timeout(PORTION_SECONDS):
-                found = await self._usda.portions(list(ids.values()))
+                found = await self._usda.portions([f.fdc_id for f in foods.values()])
+                measures |= {k: found[f.fdc_id] for k, f in foods.items() if found.get(f.fdc_id)}
+                # Foundation entries often list only a serving size. The SR Legacy entry for
+                # the same food usually has its cups and spoons.
+                for key, food in foods.items():
+                    if (
+                        key not in measures
+                        and food.fdc_id in found
+                        and (portions := await self._usda.similar_portions(food))
+                    ):
+                        measures[key] = portions
         except TimeoutError:
-            # Claude's estimates of the measures cover the plan.
-            logger.warning("USDA portions timed out for %d foods", len(ids))
-            return {}
-        return {k: found[i] for k, i in ids.items() if i in found}
+            # Claude's estimates of the rest cover the plan.
+            logger.warning("USDA portions timed out for %d foods", len(foods))
+        return measures
