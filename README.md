@@ -1,3 +1,10 @@
+Muscle Mom is a mobile app that turns fridge photos, receipts, budgets, and calorie/protein goals into priced weekly meal-prep plans
+
+## Screenshots
+<img src="docs/plan_step_1.PNG" alt="Plan Step 1" width="190"> <img src="docs/plan_step_2.PNG" alt="Plan Step 2" width="190"> <img src="docs/plan_step_3.PNG" alt="Plan Step 3" width="190"> <img src="docs/plan_step_4.PNG" alt="Plan Step 4" width="190">
+<br>
+<img src="docs/meal_plan_page.PNG" alt="Meal Plan Page" width="190"> <img src="docs/recipe_page.PNG" alt="Recipe Page" width="190"> <img src="docs/groceries_page.PNG" alt="Groceries Page" width="190">
+
 Generate meal prep plans based on:
 - A picture of your fridge, grocery receipt (most accurate), and/or pantry
 - Or generate meal plans without those, and give a budget price
@@ -9,14 +16,14 @@ User inputs:
 - Cook days, time per session, servings, kitchen equipment (optional with defaults)
 - Optional preferences (e.g. low fat, easy to cook, etc.)
 - Excluded foods (e.g. allergies, foods the user dislikes, etc.) (enforced by code)
-- Rating for each recipe generated from 1-5 stars based on how well they like it, with an optional input for what they dont like about it. Ratings and explanations will go into consideration for future recipes 
+<!-- - Rating for each recipe generated from 1-5 stars based on how well they like it, with an optional input for what they dont like about it. Ratings and explanations will go into consideration for future recipes  -->
 
 Outputs:
 - Weekly meal plan + recipes
 - Grocery list with prices and estimated total
-- Cooking-session timeline
+<!-- - Cooking-session timeline -->
 - Editable plan (lock/swap → re-solve)
-- Inventory carried to next week (with expiry)
+<!-- - Inventory carried to next week (with expiry) -->
 
 Mobile app tech stack:
 - React Native + Expo (frontend)
@@ -28,7 +35,7 @@ Mobile app tech stack:
 - Redis + arq (queuing claude jobs)
 - Google OR-Tools (optimization)
 - USDA FoodData Central (food nutrition facts)
-- Open Food Facts (ingredients for allergens)
+- Open Food Facts (package sizes from barcodes)
 
 
 How pricing is determined:
@@ -36,9 +43,9 @@ How pricing is determined:
 - Kroger API (labeled as an estimate)
 - BLS regional average (labeled as an estimate)
 
-Evals:
+<!-- Evals:
 - Claude only vs. +validation vs. +optimizer
-- Measure: budget violations, calorie/protein error, allergen violations, cost per day, food waste, taste ratings
+- Measure: budget violations, calorie/protein error, allergen violations, cost per day, food waste, taste ratings -->
 
 ## Getting started
 
