@@ -2,7 +2,7 @@
 // Plans keep grams internally; these turn them into words for the screen.
 
 // Volume in teaspoons and weight in ounces, so an amount can move to a better-sized unit.
-const VOLUME: Record<string, number> = { tsp: 1, tbsp: 3, cup: 48 };
+const VOLUME: Record<string, number> = { tsp: 1, tbsp: 3, 'fl oz': 6, cup: 48, pint: 96, quart: 192, gallon: 768 };
 const WEIGHT: Record<string, number> = { oz: 1, lb: 16 };
 
 const ALIASES: Record<string, string> = {
@@ -27,10 +27,22 @@ const ALIASES: Record<string, string> = {
   milliliters: 'ml',
   liter: 'l',
   liters: 'l',
+  'fl. oz': 'fl oz',
+  'fluid ounce': 'fl oz',
+  'fluid ounces': 'fl oz',
+  pints: 'pint',
+  pt: 'pint',
+  quarts: 'quart',
+  qt: 'quart',
+  gallons: 'gallon',
+  gal: 'gallon',
 };
 
 // Abbreviations read the same for one or many.
-const NO_PLURAL = new Set(['tsp', 'tbsp', 'oz', 'lb', 'g', 'kg', 'ml', 'l']);
+const NO_PLURAL = new Set(['tsp', 'tbsp', 'fl oz', 'oz', 'lb', 'g', 'kg', 'ml', 'l']);
+
+// Words ending in a consonant and "o" that take "es". Most take "s": avocados, tacos.
+const ES_PLURALS = new Set(['tomato', 'potato']);
 
 const FRACTIONS: Record<number, string> = { 0.25: '¼', 0.5: '½', 0.75: '¾' };
 
@@ -41,10 +53,21 @@ export function grams(g: number): string {
   return `${rounded} g`;
 }
 
+/** A kitchen item's amount on the grocery list: grams in `quantity`, shown in its display unit
+ * when the plan has one ("6 eggs", "2 tbsp"). */
+export function kitchenAmount(item: {
+  quantity: number;
+  display_unit?: string | null;
+  display_grams_per_unit?: number | null;
+}): string {
+  return ingredientAmount({ grams: item.quantity, unit: item.display_unit, grams_per_unit: item.display_grams_per_unit });
+}
+
 /** A recipe ingredient's batch amount, e.g. "6 eggs". Grams when it has no everyday unit. */
 export function ingredientAmount(ing: { grams: number; unit?: string | null; grams_per_unit?: number | null }): string {
   const per = ing.grams_per_unit ?? 0;
-  if (!ing.unit || !(per > 0)) return grams(ing.grams);
+  // A null unit means grams; "" is a count with no unit ("6" eggs, as the user typed it).
+  if (ing.unit == null || !(per > 0)) return grams(ing.grams);
   return everydayAmount(ing.grams / per, ing.unit);
 }
 
@@ -65,15 +88,19 @@ export function everydayAmount(quantity: number, unit: string): string {
   return withUnit(amount, trimmed);
 }
 
+// The unit is picked after rounding, so 2.9 tsp reads "1 tbsp", not "3 tsp".
 function volume(tsp: number): string {
-  if (tsp >= 12) return withUnit(roundTo(tsp / 48, 0.25), 'cup'); // ¼ cup and up
-  if (tsp >= 3) return withUnit(roundTo(tsp / 3, 0.5), 'tbsp');
-  return withUnit(roundTo(tsp, 0.25), 'tsp');
+  const inTsp = roundTo(tsp, 0.25);
+  if (inTsp < 3) return withUnit(inTsp, 'tsp');
+  const inTbsp = roundTo(tsp / 3, 0.5);
+  if (inTbsp < 4) return withUnit(inTbsp, 'tbsp'); // ¼ cup and up reads as cups
+  return withUnit(roundTo(tsp / 48, 0.25), 'cup');
 }
 
 function weight(oz: number): string {
-  if (oz >= 16) return withUnit(roundTo(oz / 16, 0.25), 'lb');
-  return withUnit(Math.max(1, Math.round(oz)), 'oz');
+  const inOz = Math.max(1, Math.round(oz));
+  if (inOz < 16) return withUnit(inOz, 'oz');
+  return withUnit(roundTo(oz / 16, 0.25), 'lb');
 }
 
 /** To the nearest step, never below one step (a pinch still shows as ¼ tsp). */
@@ -84,7 +111,8 @@ function roundTo(n: number, step: number): number {
 function withUnit(amount: number, unit: string): string {
   const number = formatFraction(amount);
   if (!unit) return number;
-  return `${number} ${amount > 1 ? plural(unit) : unit}`;
+  const one = singular(unit);
+  return `${number} ${amount > 1 ? plural(one) : one}`;
 }
 
 /** 1.5 as "1½", 0.25 as "¼". Other decimals stay as decimals. */
@@ -107,11 +135,22 @@ function plural(unit: string): string {
   if (NO_PLURAL.has(normalize(unit))) return unit;
   const of = unit.indexOf(' of ');
   if (of > 0) return plural(unit.slice(0, of)) + unit.slice(of);
-  // A unit the user typed may already be plural ("bags").
-  if (/[^s]s$/i.test(unit)) return unit;
-  if (/(s|x|z|ch|sh)$/i.test(unit)) return `${unit}es`;
+  if (/(s|x|z|ch|sh)$/i.test(unit) || ES_PLURALS.has(unit.toLowerCase())) return `${unit}es`;
   if (/[^aeiou]y$/i.test(unit)) return `${unit.slice(0, -1)}ies`;
-  if (/[^aeiou]o$/i.test(unit)) return `${unit}es`;
   if (/(leaf|loaf)$/i.test(unit)) return `${unit.slice(0, -1)}ves`;
   return `${unit}s`;
+}
+
+/** A unit the user typed in the plural, back to one: "bags" → "bag", "boxes" → "box". */
+function singular(unit: string): string {
+  if (NO_PLURAL.has(normalize(unit))) return unit;
+  const of = unit.indexOf(' of ');
+  if (of > 0) return singular(unit.slice(0, of)) + unit.slice(of);
+  const lower = unit.toLowerCase();
+  if (/[^aeiou]ies$/.test(lower)) return `${unit.slice(0, -3)}y`;
+  if (/(leaves|loaves)$/.test(lower)) return `${unit.slice(0, -3)}f`;
+  if (/(x|z|ch|sh|ss)es$/.test(lower) || ES_PLURALS.has(lower.slice(0, -2))) return unit.slice(0, -2);
+  // "glass", "bus" and "s"-ending abbreviations stay.
+  if (/[^su]s$/.test(lower) && lower.length > 3) return unit.slice(0, -1);
+  return unit;
 }

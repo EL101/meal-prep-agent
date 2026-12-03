@@ -155,6 +155,8 @@ class GroceryItemRead(BaseModel):
     price_cents: int
     price_source: str
     in_kitchen: bool
+    display_unit: str | None = None
+    display_grams_per_unit: float | None = None
 
 
 class PlanRead(BaseModel):

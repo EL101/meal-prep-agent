@@ -96,6 +96,10 @@ export type GroceryItem = {
   price_cents: number;
   price_source: string;
   in_kitchen: boolean;
+  /** In-kitchen items: quantity is grams, shown in this unit ("" for a plain count). Null on
+   * plans made before display units, which show grams. */
+  display_unit?: string | null;
+  display_grams_per_unit?: number | null;
 };
 
 export type Plan = {

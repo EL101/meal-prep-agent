@@ -101,9 +101,11 @@ class GroceryLine:
     # How the first recipe using it measures it, for amounts shown in everyday units.
     unit: str = "g"
     grams_per_unit: float = 1.0
-    # The kitchen item's amount as the user confirmed it on A2 ("6", "5 lb").
+    # The kitchen item's amount as the user confirmed it on A2 ("6", "5 lb"). Only kept when
+    # one kitchen item covers the line: two items' units can't be added up.
     on_hand_quantity: float | None = None
     on_hand_unit: str | None = None
+    kitchen_items: int = 0
 
 
 @dataclass(frozen=True)
@@ -662,9 +664,12 @@ class PlanGenerator:
                 if inv in kitchen:
                     # Each kitchen item counts once, toward the first line that uses it.
                     item = kitchen.pop(inv)
-                    lines[key].on_hand_grams += max(0, round(item.grams))
-                    lines[key].on_hand_quantity = item.quantity
-                    lines[key].on_hand_unit = item.unit
+                    line = lines[key]
+                    line.on_hand_grams += max(0, round(item.grams))
+                    line.kitchen_items += 1
+                    single = line.kitchen_items == 1
+                    line.on_hand_quantity = item.quantity if single else None
+                    line.on_hand_unit = item.unit if single else None
         return list(lines.values())
 
     def _grams(self, recipe: DraftRecipe, index: dict[str, GroceryLine]) -> dict[str, int]:
@@ -748,27 +753,45 @@ def serving_grams(ing: DraftIngredient) -> int:
     return max(1, round(ing.grams_per_serving))
 
 
+# Units with a fixed weight. Claude's grams_per_unit for these is ignored.
+MASS_UNITS = {
+    "g": 1.0,
+    "gram": 1.0,
+    "grams": 1.0,
+    "kg": 1000.0,
+    "oz": 28.35,
+    "ounce": 28.35,
+    "ounces": 28.35,
+    "lb": 453.6,
+    "lbs": 453.6,
+    "pound": 453.6,
+    "pounds": 453.6,
+}
+
+
 def display_unit(unit: str, grams_per_unit: float) -> tuple[str, float]:
     """The unit amounts are shown in, and grams in one. Grams when Claude's unit is unusable."""
     unit = " ".join(unit.split())[:32]
+    fixed = MASS_UNITS.get(unit.lower().rstrip("."))
+    if fixed is not None:
+        return unit, fixed
     if not unit or not grams_per_unit > 0:
         return "g", 1.0
     return unit, grams_per_unit
 
 
-def kitchen_amount(line: GroceryLine, used_grams: float) -> tuple[float, str]:
-    """What a recipe uses from the kitchen, in the unit the user gave on A2 ("3", "2.5 lb").
+def kitchen_unit(line: GroceryLine, used_grams: float) -> tuple[str, float]:
+    """The unit to show what a recipe uses from the kitchen in, and grams in one.
 
-    Without a user amount (assumed staples, or an item with no quantity), it's in the recipe's
-    unit. The mobile app rounds and words it.
+    The unit the user gave on A2 ("3", "2.5 lb", "1 bag") when the use is at least a quarter of
+    one, else the recipe's unit, so 300 g from a 10 kg bag of rice reads "1½ cups", not a sliver
+    of a bag. Assumed staples and items with no quantity use the recipe's unit too.
     """
     if line.on_hand_quantity and line.on_hand_grams:
-        quantity = line.on_hand_quantity * used_grams / line.on_hand_grams
-        unit = (line.on_hand_unit or "").strip()
-    else:
-        unit, per = display_unit(line.unit, line.grams_per_unit)
-        quantity = used_grams / per
-    return round(quantity, 2), unit[:32]
+        per = line.on_hand_grams / line.on_hand_quantity
+        if used_grams >= per / 4:
+            return (line.on_hand_unit or "").strip()[:32], per
+    return display_unit(line.unit, line.grams_per_unit)
 
 
 def _with_cap(data: SolverInput, cap: int) -> SolverInput:
@@ -832,13 +855,16 @@ def fill_plan(plan: MealPlan, best: Candidate, notes: list[str]) -> None:
         bought = result.packages.get(line.key, 0)
         if line.staple or line.on_hand_grams:
             used = min(needed.get(line.key, 0), line.on_hand_grams or math.inf)
-            quantity, unit = kitchen_amount(line, used)
+            unit, per = kitchen_unit(line, used)
             grocery_items.append(
                 GroceryItem(
                     name=line.name,
                     category=line.package.category,
-                    quantity=quantity,
-                    unit=unit,
+                    # Grams, as before, so app builds from before display units still read it.
+                    quantity=round(used),
+                    unit="g",
+                    display_unit=unit,
+                    display_grams_per_unit=per,
                     price_cents=0,
                     price_source=PriceSource.IN_KITCHEN,
                     in_kitchen=True,

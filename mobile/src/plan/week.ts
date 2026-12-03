@@ -1,6 +1,6 @@
 // Pure helpers for the week view (A5), grocery list (A6) and recipe screens. No React here.
 import type { GroceryItem, Plan, PlannedMeal, Recipe } from '../lib/plans';
-import { everydayAmount } from './units';
+import { kitchenAmount } from './units';
 
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -106,7 +106,7 @@ export function grocerySections(items: GroceryItem[]): GrocerySection[] {
 
 /** "2 × 1 lb" for packages to buy; "6 eggs" or "2 tbsp" for what's already in the kitchen. */
 export function groceryAmount(item: GroceryItem): string {
-  if (item.in_kitchen) return everydayAmount(item.quantity, item.unit);
+  if (item.in_kitchen) return kitchenAmount(item);
   if (item.quantity === 1) return item.unit;
   return `${formatAmount(item.quantity)} × ${item.unit}`;
 }
