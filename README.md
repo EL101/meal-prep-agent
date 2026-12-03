@@ -16,14 +16,14 @@ User inputs:
 - Cook days, time per session, servings, kitchen equipment (optional with defaults)
 - Optional preferences (e.g. low fat, easy to cook, etc.)
 - Excluded foods (e.g. allergies, foods the user dislikes, etc.) (enforced by code)
-- Rating for each recipe generated from 1-5 stars based on how well they like it, with an optional input for what they dont like about it. Ratings and explanations will go into consideration for future recipes 
+<!-- - Rating for each recipe generated from 1-5 stars based on how well they like it, with an optional input for what they dont like about it. Ratings and explanations will go into consideration for future recipes  -->
 
 Outputs:
 - Weekly meal plan + recipes
 - Grocery list with prices and estimated total
-- Cooking-session timeline
+<!-- - Cooking-session timeline -->
 - Editable plan (lock/swap → re-solve)
-- Inventory carried to next week (with expiry)
+<!-- - Inventory carried to next week (with expiry) -->
 
 Mobile app tech stack:
 - React Native + Expo (frontend)
@@ -35,7 +35,7 @@ Mobile app tech stack:
 - Redis + arq (queuing claude jobs)
 - Google OR-Tools (optimization)
 - USDA FoodData Central (food nutrition facts)
-- Open Food Facts (ingredients for allergens)
+- Open Food Facts (package sizes from barcodes)
 
 
 How pricing is determined:
